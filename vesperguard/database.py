@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 from .models import ArpEvent, LatencyEvent
@@ -12,6 +13,7 @@ class EventDatabase:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(self.path, check_same_thread=False)
+        self._lock = threading.Lock()
         self.connection.row_factory = sqlite3.Row
         self._create_schema()
 
@@ -53,7 +55,8 @@ class EventDatabase:
         self.connection.commit()
 
     def add(self, event: ArpEvent) -> None:
-        self.connection.execute("""
+        with self._lock:
+            self.connection.execute("""
             INSERT INTO arp_events (
                 timestamp, ip, old_mac, new_mac, interface,
                 event_type, severity, message
@@ -62,10 +65,11 @@ class EventDatabase:
             event.timestamp.isoformat(), event.ip, event.old_mac, event.new_mac,
             event.interface, event.event_type, event.severity.value, event.message,
         ))
-        self.connection.commit()
+            self.connection.commit()
 
     def add_latency(self, event: LatencyEvent) -> None:
-        self.connection.execute("""
+        with self._lock:
+            self.connection.execute("""
             INSERT INTO latency_events (
                 timestamp, target, milliseconds, baseline_milliseconds,
                 threshold_milliseconds, severity, message
@@ -75,7 +79,7 @@ class EventDatabase:
             event.baseline_milliseconds, event.threshold_milliseconds,
             event.severity.value, event.message,
         ))
-        self.connection.commit()
+            self.connection.commit()
 
     def export_jsonl(self, output: str | Path) -> int:
         arp = self.connection.execute(
