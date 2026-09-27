@@ -13,6 +13,7 @@ from .detector import ArpDetector
 from .latency import LatencyDetector, measure_latency
 from .models import ArpObservation
 from .network import extract_arp, inspect_network, resolve_mac
+from .privileges import is_elevated, platform_name
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -43,6 +44,8 @@ def command_info(interface: str | None) -> int:
     print(f"Arayüz       : {info.interface}")
     print(f"Yerel IP     : {info.local_ip}")
     print(f"Ağ geçidi    : {info.gateway_ip or 'bulunamadı'}")
+    print(f"Platform     : {platform_name()}")
+    print(f"Yetki        : {'yükseltilmiş' if is_elevated() else 'normal'}")
     if info.gateway_ip:
         print(f"Ağ geçidi MAC: {resolve_mac(info.gateway_ip, info.interface) or 'bulunamadı'}")
     return 0
@@ -57,6 +60,8 @@ def command_monitor(args: argparse.Namespace) -> int:
     print(f"Arayüz: {info.interface}")
     print(f"Ağ geçidi: {info.gateway_ip or 'bilinmiyor'}")
     print(f"Gecikme hedefi: {latency_target or 'kapalı'}")
+    if not is_elevated():
+        print("[UYARI] Paket dinleme için yönetici/root yetkisi gerekebilir.")
     print("ARP trafiği ve gecikme anomalileri izleniyor. Çıkmak için Ctrl+C.")
 
     with EventDatabase(args.database) as database:
