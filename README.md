@@ -111,7 +111,8 @@ Anti-Spoofing/
 │   ├── cli.py
 │   ├── config.py
 │   ├── database.py
-│   ├── detector.py
+│   ├── demo.py
+├── detector.py
 │   ├── latency.py
 │   ├── models.py
 │   └── network.py
@@ -155,6 +156,18 @@ pip install -e ".[dev]"
 ```
 
 ## Kullanım
+
+### Gerçek ağ kullanmadan demo
+
+Üç bilgisayarınız olmasına gerek yok. Tespit motorunu tek bilgisayarda, gerçek ARP trafiğine müdahale etmeden sentetik verilerle deneyebilirsiniz:
+
+~~~bash
+python -m vesperguard demo
+~~~
+
+Demo; normal gecikme örnekleri, gecikme sıçraması ve ağ geçidi MAC değişimi senaryolarını çalıştırır. Gerçek paket göndermez, ARP zehirleme yapmaz ve ağ trafiğini değiştirmez.
+
+### Gerçek ağ izleme
 
 Önce ağ ortamını kontrol edin:
 
@@ -227,27 +240,6 @@ python -m compileall vesperguard tests
 ```
 
 Testler ilk ARP baseline'ı, MAC değişimini, gateway değişimini, gecikme baseline'ını, gecikme sıçramasını, SQLite kalıcılığını ve JSONL dışa aktarmayı kapsar.
-
-## ÖDR ile teknik uyum
-
-Bu uygulama, Free2Wins ÖDR'sinde tanımlanan temel proje yaklaşımını doğrudan yazılıma taşır:
-
-- **Problem:** Sniffing nedeniyle ağ üzerinden geçen verilerin izlenmesi/kopyalanması riski.
-- **Ana hedef:** Aktif sniffing riskini ağ gecikmelerindeki değişimler üzerinden fark edebilmek.
-- **Yerel ağ sinyali:** Saldırgan makineden elde edilen ARP verileriyle sahte yönlendirme davranışını belirlemek.
-- **Mimari:** Güvenlik mekanizmasını ağ cihazlarından endpoint'e taşımak.
-- **Maliyet yaklaşımı:** Özel güvenlik donanımı yerine yazılım tabanlı ve hafif bir sensör.
-- **Teknoloji:** Python, Scapy, threading ve SQLite merkezli uygulama.
-
-ÖDR'nin uygulanabilirlik bölümünde Scapy, threading, ctypes, os, sqlite, datetime, sys ve time kütüphaneleri belirtilmiştir. Bu sürümde ağ gözlemleme, eşzamanlı çalışma, zaman ölçümü, SQLite kayıt katmanı ve platforma göre yönetici/root yetkisi kontrolü gerçek kod olarak uygulanmıştır.
-
-## Takım
-
-**Free2Wins**
-
-- Yusuf Selim Kök
-- Abdullah Enes Gülerli
-- Yağız Efe İplikçioğlu
 
 ## Lisans
 
