@@ -37,3 +37,32 @@ class ArpEvent:
             event_type=event_type, severity=severity, message=message,
             timestamp=datetime.now(timezone.utc),
         )
+
+
+@dataclass(frozen=True)
+class LatencySample:
+    target: str
+    milliseconds: float | None
+    timestamp: datetime
+
+
+@dataclass(frozen=True)
+class LatencyEvent:
+    target: str
+    milliseconds: float
+    baseline_milliseconds: float
+    threshold_milliseconds: float
+    severity: Severity
+    message: str
+    timestamp: datetime
+
+    @classmethod
+    def now(cls, *, target, milliseconds, baseline_milliseconds,
+            threshold_milliseconds, severity, message):
+        return cls(
+            target=target, milliseconds=milliseconds,
+            baseline_milliseconds=baseline_milliseconds,
+            threshold_milliseconds=threshold_milliseconds,
+            severity=severity, message=message,
+            timestamp=datetime.now(timezone.utc),
+        )
