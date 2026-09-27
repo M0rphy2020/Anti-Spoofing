@@ -2,26 +2,6 @@
 
 **VesperGuard**, yerel ağlarda gerçekleşebilen aktif sniffing ve ARP tabanlı sahte yönlendirme/anomali risklerine karşı son kullanıcı cihazında çalışan, altyapıdan bağımsız bir uç nokta güvenlik sensörüdür.
 
-Proje, **Free2Wins – 2026 Takımlar Dönemi Ön Değerlendirme Raporu (ÖDR)**'de tanımlanan fikir temel alınarak geliştirilmiştir. ÖDR'nin temel yaklaşımı; aktif sniffing riskini ağ gecikmelerindeki anormallikler ve saldırgan makineden gözlemlenen ARP verileri üzerinden belirlemek, kurumsal switch güvenlik mekanizmalarına ihtiyaç duymadan korumayı doğrudan endpoint'e taşımaktır.
-
-## Projenin amacı
-
-Sniffing, ağ üzerinden geçen veri trafiğinin yazılım veya donanım kullanılarak izlenmesi ve kopyalanmasıdır. ÖDR'de problem aktif ve pasif sniffing olarak ele alınmış ve VesperGuard'ın özellikle **aktif sniffing riskini internet/ağ gecikmelerindeki değişimleri ve ARP yönlendirme anomalilerini inceleyerek tespit etmesi** hedeflenmiştir.
-
-VesperGuard bu fikri tek bir ölçüme bağlı bırakmaz. İki bağımsız sensör aynı anda çalışır:
-
-1. **ARP sensörü:** IP → MAC eşleşmelerindeki beklenmeyen değişimleri, özellikle varsayılan ağ geçidinin MAC değişimini takip eder.
-2. **Gecikme sensörü:** ağ geçidine veya seçilen hedefe düzenli ICMP ölçümleri yapar, cihazın kendi ağ koşullarına göre baseline oluşturur ve istatistiksel olarak anlamlı gecikme sıçramalarını işaretler.
-
-Bu iki sinyal aynı olay günlüğünde zaman damgasıyla tutulur. Böylece tek bir anlık gecikme veya tek bir ARP paketi yerine, zaman içindeki davranış incelenebilir.
-
-## ÖDR'deki problem ve VesperGuard yaklaşımı
-
-ÖDR'de vurgulanan temel problem, kullanıcının cihazındaki veri akışının başka bir kişi tarafından izlenmesi/kopyalanmasıdır. Rapor, ARP'nin kimlik doğrulama mekanizması olmayan eski bir protokol olmasından kaynaklanan yerel ağ güvenliği zafiyetini ve kurumsal ağlarda DHCP Snooping + DAI gibi merkezi mekanizmaların kullanılabildiğini; ancak ev ağları, ortak Wi-Fi ortamları ve düşük bütçeli KOBİ altyapılarında aynı korumanın her zaman bulunmadığını belirtmektedir.
-
-VesperGuard'ın mimari tercihi bu nedenle **altyapı bağımsız endpoint güvenliğidir**. Ağın güvenilir olduğu varsayılmaz; istemci kendi bulunduğu ağdaki ARP ve gecikme davranışını gözlemleyerek anomali üretir.
-
-ÖDR'de ayrıca S-ARP gibi kriptografik ARP alternatiflerinin düşük kapasiteli/legacy cihazlarda oluşturabileceği işlem yükü ve geriye dönük uyumluluk problemlerine değinilmiştir. VesperGuard bu protokolü değiştirmek yerine mevcut ARP altyapısını izleyen hafif bir savunma katmanı oluşturur.
 
 ## Teknik mimari
 
@@ -64,8 +44,6 @@ Aynı IP daha önce başka bir MAC ile görülmüşse olay oluşturulur. Özelli
 Bu, ARP spoofing/poisoning davranışının güçlü bir göstergesidir; ancak tek başına gerçek trafik yakalandığının matematiksel kanıtı olarak yorumlanmaz.
 
 ### 3. Gecikme sensörü
-
-ÖDR'deki gecikme tabanlı tespit fikri doğrudan çekirdek mimariye dahil edilmiştir.
 
 Sensör sabit bir eşik kullanmak yerine önce normal ağ davranışını öğrenir. Baseline için medyan, dağılım için medyan mutlak sapma (MAD) kullanılır.
 
@@ -112,7 +90,7 @@ Anti-Spoofing/
 │   ├── config.py
 │   ├── database.py
 │   ├── demo.py
-├── detector.py
+│   ├── detector.py
 │   ├── latency.py
 │   ├── models.py
 │   └── network.py
@@ -213,6 +191,18 @@ Olay dışa aktarma:
 python -m vesperguard export --database data/vesperguard.db --output olaylar.jsonl
 ```
 
+## Korelasyon motoru
+
+ARP ve gecikme sensörleri artık yalnızca ayrı alarm üretmez. `EventCorrelator`, olayları varsayılan 30 saniyelik zaman penceresinde eşleştirir. Ağ geçidi MAC değişimi gibi kritik bir ARP anomalisi ile gecikme anomalisi aynı pencerede görülürse birleşik `KRİTİK` korelasyon olayı oluşturulur. Tekrarlayan aynı sinyallerin alarm yağmuruna dönüşmesini önlemek için korelasyon soğutma süresi uygulanır.
+
+Korelasyon olayları SQLite'taki ayrı `correlation_events` tablosuna yazılır ve JSONL dışa aktarmaya dahil edilir. Pencere `--correlation-window` ile değiştirilebilir.
+
+~~~bash
+sudo python -m vesperguard monitor --correlation-window 30
+~~~
+
+Korelasyon, sniffing gerçekleştiğinin kesin kanıtı değildir; bağımsız sinyallerin birlikte görülmesini daha güçlü bir güvenlik anomalisi olarak sınıflandırır.
+
 ## Tespit mantığının önemli sınırı
 
 VesperGuard'ın amacı sniffing riskini **tespit etmeye yardımcı olmaktır**; ağ üzerinden veri yakalandığını tek başına kanıtlamak değildir.
@@ -239,7 +229,7 @@ Python sözdizimi kontrolü:
 python -m compileall vesperguard tests
 ```
 
-Testler ilk ARP baseline'ı, MAC değişimini, gateway değişimini, gecikme baseline'ını, gecikme sıçramasını, SQLite kalıcılığını ve JSONL dışa aktarmayı kapsar.
+Testler ARP baseline'ını, MAC değişimini, gateway değişimini, gecikme baseline'ını, gecikme sıçramasını, korelasyon penceresini ve korelasyon dışı olayları kapsar.
 
 ## Lisans
 
