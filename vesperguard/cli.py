@@ -3,12 +3,12 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
-import time
 from datetime import datetime, timezone
 
 from scapy.all import sniff
 
 from .database import EventDatabase
+from .demo import run_demo
 from .detector import ArpDetector
 from .latency import LatencyDetector, measure_latency
 from .models import ArpObservation
@@ -22,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="VesperGuard — uç nokta tabanlı aktif sniffing/ARP anomali tespit aracı.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("demo", help="Gerçek ağ kullanmadan sentetik tespit demosu çalıştırır.")
 
     info = sub.add_parser("info", help="Yerel ağ bilgilerini gösterir.")
     info.add_argument("--interface")
@@ -83,10 +84,7 @@ def command_monitor(args: argparse.Namespace) -> int:
                     event = latency_detector.observe(sample)
                     if event:
                         database.add_latency(event)
-                        print(
-                            f"[{event.severity.value.upper()}][GECİKME] "
-                            f"{event.message}"
-                        )
+                        print(f"[{event.severity.value.upper()}][GECİKME] {event.message}")
                 except OSError as exc:
                     print(f"[GECİKME] ölçüm hatası: {exc}", file=sys.stderr)
                 stop.wait(max(args.latency_interval, 0.5))
@@ -100,9 +98,7 @@ def command_monitor(args: argparse.Namespace) -> int:
                 return
             ip, mac = parsed
             event = detector.observe(ArpObservation(
-                ip=ip,
-                mac=mac,
-                interface=info.interface,
+                ip=ip, mac=mac, interface=info.interface,
                 timestamp=datetime.now(timezone.utc),
             ))
             if event:
@@ -134,6 +130,8 @@ def command_export(database: str, output: str) -> int:
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.command == "demo":
+        return run_demo()
     if args.command == "info":
         return command_info(args.interface)
     if args.command == "monitor":
