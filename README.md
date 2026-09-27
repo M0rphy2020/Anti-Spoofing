@@ -1,28 +1,99 @@
 # VesperGuard
 
-**VesperGuard**, yerel ağlarda ARP tabanlı yönlendirme sahteciliğini (ARP spoofing / ARP poisoning) uç noktada tespit etmeyi amaçlayan, Python ve Scapy tabanlı bir savunma aracıdır.
+**VesperGuard**, yerel ağlarda gerçekleşebilen aktif sniffing ve ARP tabanlı sahte yönlendirme/anomali risklerine karşı son kullanıcı cihazında çalışan, altyapıdan bağımsız bir uç nokta güvenlik sensörüdür.
 
-> Proje, Free2Wins takımının 2026 ÖDR raporundaki VesperGuard yaklaşımını yazılım düzeyinde çalışan, test edilebilir ve geliştirilebilir bir proje iskeletine dönüştürür. ÖDR'de projenin amacı aktif sniffing riskini ağ gecikmeleri ve ARP verileri üzerinden tespit etmek; uygulanabilirlik kısmında ise Scapy, threading, ctypes, os, sqlite, datetime, sys ve time kütüphanelerinden yararlanmak olarak açıklanmıştır.
+Proje, **Free2Wins – 2026 Takımlar Dönemi Ön Değerlendirme Raporu (ÖDR)**'de tanımlanan fikir temel alınarak geliştirilmiştir. ÖDR'nin temel yaklaşımı; aktif sniffing riskini ağ gecikmelerindeki anormallikler ve saldırgan makineden gözlemlenen ARP verileri üzerinden belirlemek, kurumsal switch güvenlik mekanizmalarına ihtiyaç duymadan korumayı doğrudan endpoint'e taşımaktır.
 
-## Özellikler
+## Projenin amacı
 
-- Yerel ağ arayüzünü ve varsayılan ağ geçidini otomatik belirleme
-- ARP trafiğini Scapy ile pasif olarak izleme
-- Aynı IP adresi için farklı MAC adresleri görülmesini tespit etme
-- Ağ geçidi için başlangıç güvenlik profili oluşturma
-- Şüpheli ARP değişikliklerini olay olarak kaydetme
-- SQLite ile kalıcı olay günlüğü
-- İsteğe bağlı gecikme (latency) ölçümü
-- JSONL biçiminde olay dışa aktarma
-- Komut satırı arayüzü
-- Ağ erişimi gerektirmeyen birim testleri
-- Savunma amaçlı tasarım: paket üretmez, ARP zehirleme gerçekleştirmez
+Sniffing, ağ üzerinden geçen veri trafiğinin yazılım veya donanım kullanılarak izlenmesi ve kopyalanmasıdır. ÖDR'de problem aktif ve pasif sniffing olarak ele alınmış ve VesperGuard'ın özellikle **aktif sniffing riskini internet/ağ gecikmelerindeki değişimleri ve ARP yönlendirme anomalilerini inceleyerek tespit etmesi** hedeflenmiştir.
 
-## Önemli teknik sınır
+VesperGuard bu fikri tek bir ölçüme bağlı bırakmaz. İki bağımsız sensör aynı anda çalışır:
 
-ARP protokolü tek başına bir cihazın kesin olarak "sniffing yaptığını" kanıtlamaz. VesperGuard'ın güvenilir biçimde tespit ettiği olay, aynı IP için beklenmeyen MAC değişimi gibi **ARP anomalileridir**. Bu nedenle proje çıktıları "şüpheli ARP sahteciliği" olarak değerlendirilmelidir; tek başına adli kanıt kabul edilmemelidir.
+1. **ARP sensörü:** IP → MAC eşleşmelerindeki beklenmeyen değişimleri, özellikle varsayılan ağ geçidinin MAC değişimini takip eder.
+2. **Gecikme sensörü:** ağ geçidine veya seçilen hedefe düzenli ICMP ölçümleri yapar, cihazın kendi ağ koşullarına göre baseline oluşturur ve istatistiksel olarak anlamlı gecikme sıçramalarını işaretler.
 
-ÖDR'deki özgünlük yaklaşımı, güvenlik mekanizmasını ağ cihazlarından son kullanıcı uç noktasına taşımayı ve düşük maliyetli bir yazılım çözümü sunmayı hedeflemektedir. Bu repo bu yaklaşımı uç nokta sensörü biçiminde uygular.
+Bu iki sinyal aynı olay günlüğünde zaman damgasıyla tutulur. Böylece tek bir anlık gecikme veya tek bir ARP paketi yerine, zaman içindeki davranış incelenebilir.
+
+## ÖDR'deki problem ve VesperGuard yaklaşımı
+
+ÖDR'de vurgulanan temel problem, kullanıcının cihazındaki veri akışının başka bir kişi tarafından izlenmesi/kopyalanmasıdır. Rapor, ARP'nin kimlik doğrulama mekanizması olmayan eski bir protokol olmasından kaynaklanan yerel ağ güvenliği zafiyetini ve kurumsal ağlarda DHCP Snooping + DAI gibi merkezi mekanizmaların kullanılabildiğini; ancak ev ağları, ortak Wi-Fi ortamları ve düşük bütçeli KOBİ altyapılarında aynı korumanın her zaman bulunmadığını belirtmektedir.
+
+VesperGuard'ın mimari tercihi bu nedenle **altyapı bağımsız endpoint güvenliğidir**. Ağın güvenilir olduğu varsayılmaz; istemci kendi bulunduğu ağdaki ARP ve gecikme davranışını gözlemleyerek anomali üretir.
+
+ÖDR'de ayrıca S-ARP gibi kriptografik ARP alternatiflerinin düşük kapasiteli/legacy cihazlarda oluşturabileceği işlem yükü ve geriye dönük uyumluluk problemlerine değinilmiştir. VesperGuard bu protokolü değiştirmek yerine mevcut ARP altyapısını izleyen hafif bir savunma katmanı oluşturur.
+
+## Teknik mimari
+
+```text
+                    VESPERGUARD
+                         │
+              ┌──────────┴──────────┐
+              │                     │
+         ARP SENSÖRÜ            GECİKME SENSÖRÜ
+              │                     │
+       IP → MAC gözlemi       Periyodik ICMP ölçümü
+              │                     │
+       MAC değişimi?          Baseline oluştur
+              │                     │
+              ▼               İstatistiksel eşik
+       ARP ANOMALİSİ                │
+              │               GECİKME ANOMALİSİ
+              └──────────┬──────────┘
+                         │
+                  OLAY KORELASYONU
+                         │
+                 ┌───────┴────────┐
+                 │                │
+              SQLite          Terminal
+                 │
+                 ▼
+              JSONL
+```
+
+### 1. Ağ keşfi
+
+Başlangıçta Scapy üzerinden aktif ağ arayüzü, yerel IP ve varsayılan ağ geçidi belirlenir. Ağ geçidinin mevcut MAC adresi ayrıca ARP sorgusuyla alınarak başlangıç güven profiline dahil edilir.
+
+### 2. ARP gözlemleme
+
+Sensör yalnızca ARP paketlerini dinler. Her gözlem IP adresi, MAC adresi, arayüz ve zaman damgasıyla işlenir.
+
+Aynı IP daha önce başka bir MAC ile görülmüşse olay oluşturulur. Özellikle ağ geçidi eşleşmesinin değişmesi kritik seviyede işaretlenir.
+
+Bu, ARP spoofing/poisoning davranışının güçlü bir göstergesidir; ancak tek başına gerçek trafik yakalandığının matematiksel kanıtı olarak yorumlanmaz.
+
+### 3. Gecikme sensörü
+
+ÖDR'deki gecikme tabanlı tespit fikri doğrudan çekirdek mimariye dahil edilmiştir.
+
+Sensör sabit bir eşik kullanmak yerine önce normal ağ davranışını öğrenir. Baseline için medyan, dağılım için medyan mutlak sapma (MAD) kullanılır.
+
+Anomali eşiği:
+
+```text
+baseline + max(3 × MAD, baseline'ın %75'i, 15 ms)
+```
+
+şeklinde belirlenir. Böylece tekil yüksek gecikmeler baseline'ı kolayca bozmaz.
+
+### 4. Eşzamanlı çalışma
+
+ARP dinleme ve gecikme ölçümü birbirini bloklamaz. Python `threading` kullanılarak ARP paket sensörü ve gecikme sensörü eşzamanlı çalıştırılır.
+
+### 5. Olay kayıt sistemi
+
+ARP ve gecikme olayları SQLite'a kalıcı olarak yazılır. Her olay zaman damgası, önem seviyesi ve tespit bağlamıyla saklanır. JSONL dışa aktarma ile olaylar daha sonra analiz edilebilir.
+
+## Önem seviyesi
+
+| Seviye | Anlam |
+|---|---|
+| `BİLGİ` | Normal durum veya bilgilendirici olay |
+| `UYARI` | İncelenmesi gereken ARP/g gecikme anomalisi |
+| `KRİTİK` | Ağ geçidi MAC değişimi veya çok yüksek gecikme sıçraması gibi güçlü sinyal |
+
+Önem seviyesi saldırının kesin olarak gerçekleştiği anlamına gelmez; sensörün elde ettiği sinyalin risk seviyesini belirtir.
 
 ## Proje yapısı
 
@@ -41,39 +112,36 @@ Anti-Spoofing/
 │   ├── config.py
 │   ├── database.py
 │   ├── detector.py
-│   ├── network.py
+│   ├── latency.py
 │   ├── models.py
-│   └── latency.py
+│   └── network.py
 └── tests/
-    ├── test_detector.py
-    └── test_database.py
+    ├── test_database.py
+    └── test_detector.py
 ```
 
 ## Gereksinimler
 
-- Python 3.10 veya üzeri
-- Yönetici/root yetkisi (yerel ağ arayüzünü dinlemek için)
+- Python 3.10+
 - Scapy
-- Linux, macOS veya Windows üzerinde uygun ağ sürücüsü/yetkileri
+- Paket dinleme yetkisi
+- Linux/macOS veya uygun Windows ağ sürücüsü
+- Windows'ta gerektiğinde Npcap
 
-Windows'ta paket yakalama için Npcap gerekebilir.
+SQLite Python standart kütüphanesinin parçasıdır; ayrıca veritabanı sunucusu kurulması gerekmez.
 
 ## Kurulum
-
-### 1. Depoyu klonlayın
 
 ```bash
 git clone https://github.com/M0rphy2020/Anti-Spoofing.git
 cd Anti-Spoofing
-```
 
-### 2. Sanal ortam oluşturun
-
-Linux/macOS:
-
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e ".[dev]"
 ```
 
 Windows:
@@ -81,145 +149,97 @@ Windows:
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
-```
-
-### 3. Bağımlılıkları kurun
-
-```bash
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-Geliştirme bağımlılıklarıyla:
-
-```bash
 pip install -e ".[dev]"
 ```
 
 ## Kullanım
 
-Arayüz ve ağ geçidi bilgisini görmek:
+Önce ağ ortamını kontrol edin:
 
 ```bash
 python -m vesperguard info
 ```
 
-Dinlemeyi başlatmak:
-
-Linux/macOS:
+İzleme:
 
 ```bash
 sudo python -m vesperguard monitor
 ```
 
-Windows yönetici terminali:
-
-```powershell
-python -m vesperguard monitor
-```
-
-Belirli bir arayüz seçmek:
+Belirli arayüz:
 
 ```bash
 sudo python -m vesperguard monitor --interface eth0
 ```
 
-Veritabanı yolunu değiştirmek:
+Varsayılan olarak gecikme sensörü ağ geçidini hedef alır ve 5 saniyelik aralıklarla çalışır.
+
+Özel hedef:
 
 ```bash
-sudo python -m vesperguard monitor --database data/vesperguard.db
+sudo python -m vesperguard monitor --latency-target 1.1.1.1
 ```
 
-Gecikme ölçümünü açmak:
+Ölçüm aralığını değiştirme:
 
 ```bash
-sudo python -m vesperguard monitor --latency
+sudo python -m vesperguard monitor --latency-interval 3
 ```
 
-Olayları JSONL olarak dışa aktarmak:
+Yalnızca ARP izleme:
+
+```bash
+sudo python -m vesperguard monitor --no-latency
+```
+
+Olay dışa aktarma:
 
 ```bash
 python -m vesperguard export --database data/vesperguard.db --output olaylar.jsonl
 ```
 
-## Nasıl çalışır?
+## Tespit mantığının önemli sınırı
 
-1. VesperGuard yerel arayüzü ve varsayılan ağ geçidini belirler.
-2. Başlangıçta mevcut ARP komşuluk bilgisi mümkün olduğunca alınır.
-3. Ağ arayüzündeki ARP paketleri izlenir.
-4. Bir IP için daha önce görülmemiş bir MAC adresi ortaya çıktığında olay oluşturulur.
-5. Aynı IP'nin özellikle ağ geçidi rolündeki MAC adresi değişirse olay önem seviyesi yükseltilir.
-6. Olay SQLite veritabanına kaydedilir.
-7. İstenirse bağımsız latency ölçümleri olay bağlamına eklenebilir.
+VesperGuard'ın amacı sniffing riskini **tespit etmeye yardımcı olmaktır**; ağ üzerinden veri yakalandığını tek başına kanıtlamak değildir.
 
-### Neden doğrudan "sniffing tespit edildi" demiyoruz?
+Doğal ağ yoğunluğu, Wi-Fi koşulları, ağ geçidinin yeniden başlaması veya meşru ARP değişimleri de anomaliler üretebilir. Bu nedenle çıktı **inceleme gerektiren güvenlik anomalisi** olarak değerlendirilmelidir.
 
-Bir ağ kartının paketleri gözlemlemesi ile saldırganın trafik yakalaması aynı şey değildir. ARP spoofing, trafiğin yanlış cihaza yönlendirilmesini sağlayabilecek bir ağ manipülasyonudur; ancak paket yakalamanın kendisini kanıtlamaz. Bu nedenle yazılımın çıktısı teknik olarak **ARP anomalisine dayalı risk uyarısıdır**.
+Özellikle ağ geçidi MAC değişimi ile aynı zaman aralığında yüksek gecikme görülmesi, tek başına gecikme artışından daha anlamlı bir olay korelasyonu oluşturur.
 
-## Güvenlik modeli
+## Savunma sınırları
 
-VesperGuard aşağıdaki davranışları hedefler:
+VesperGuard ARP spoofing saldırısı gerçekleştirmez, sahte ARP paketi üretmez, MITM saldırısı başlatmaz, kullanıcı trafiğinin payload içeriğini kaydetmez ve kimlik bilgisi toplamaya çalışmaz.
 
-- Ağ geçidinin IP→MAC eşleşmesini izlemek
-- IP→MAC eşleşmesindeki değişimleri zaman damgasıyla kaydetmek
-- Aynı IP'nin birden fazla MAC tarafından ilan edilmesini görünür hale getirmek
-- Kullanıcıya inceleme gerektiren olay üretmek
+Programın görevi **gözlemlemek, anomalileri sınıflandırmak ve kayıt altına almaktır.**
 
-VesperGuard aşağıdaki davranışları gerçekleştirmez:
-
-- ARP zehirleme yapmaz
-- Sahte ARP paketleri göndermez
-- Trafik yönlendirme veya MITM gerçekleştirmez
-- Şifre kırma yapmaz
-- Kullanıcı trafiğinin içeriğini kaydetmez
-
-## Veritabanı
-
-SQLite veritabanında olaylar tutulur. Temel olay alanları:
-
-- zaman damgası
-- IP adresi
-- eski MAC adresi
-- yeni MAC adresi
-- arayüz
-- olay türü
-- önem seviyesi
-- açıklama
-
-Bu kayıt yapısı daha sonra grafik arayüz, raporlama veya merkezi log sistemleriyle genişletilebilir.
-
-## Testler
-
-Ağ erişimi gerektirmeyen testleri çalıştırmak için:
+## Test
 
 ```bash
 pytest
 ```
 
-Statik kontrol:
+Python sözdizimi kontrolü:
 
 ```bash
 python -m compileall vesperguard tests
 ```
 
-## Geliştirme yol haritası
+Testler ilk ARP baseline'ı, MAC değişimini, gateway değişimini, gecikme baseline'ını, gecikme sıçramasını, SQLite kalıcılığını ve JSONL dışa aktarmayı kapsar.
 
-- [x] ARP anomali modeli
-- [x] SQLite olay günlüğü
-- [x] Scapy tabanlı sensör
-- [x] Komut satırı arayüzü
-- [x] Birim testleri
-- [ ] Daha gelişmiş komşuluk doğrulama
-- [ ] Sistem bildirimleri
-- [ ] Web tabanlı izleme paneli
-- [ ] Makine öğrenmesi destekli anomali sınıflandırması
-- [ ] Kurumsal merkezi log/SIEM entegrasyonu
+## ÖDR ile teknik uyum
 
-## ÖDR ile ilişki
+Bu uygulama, Free2Wins ÖDR'sinde tanımlanan temel proje yaklaşımını doğrudan yazılıma taşır:
 
-ÖDR raporunda takım adı **Free2Wins**, proje adı ise sniffing problemine karşı önlem alma olarak verilmiştir. Rapor, VesperGuard'ın altyapıdan bağımsız bir uç nokta yaklaşımıyla ARP tabanlı anomalileri tespit etmesini ve kurumsal ağ cihazlarına bağımlı olmamasını özgünlük unsuru olarak açıklamaktadır. fileciteturn0file0L34-L38 fileciteturn0file0L53-L86
+- **Problem:** Sniffing nedeniyle ağ üzerinden geçen verilerin izlenmesi/kopyalanması riski.
+- **Ana hedef:** Aktif sniffing riskini ağ gecikmelerindeki değişimler üzerinden fark edebilmek.
+- **Yerel ağ sinyali:** Saldırgan makineden elde edilen ARP verileriyle sahte yönlendirme davranışını belirlemek.
+- **Mimari:** Güvenlik mekanizmasını ağ cihazlarından endpoint'e taşımak.
+- **Maliyet yaklaşımı:** Özel güvenlik donanımı yerine yazılım tabanlı ve hafif bir sensör.
+- **Teknoloji:** Python, Scapy, threading ve SQLite merkezli uygulama.
 
-Raporda uygulanabilirlik için Scapy ve SQLite dahil çeşitli Python kütüphanelerinin kullanıldığı, saldırgan makineden elde edilen ARP kodları üzerinden tespit yapılmasının hedeflendiği belirtilmiştir. Projenin ilk testlere başladığı ve geliştirme aşamasında olduğu da raporda yer almaktadır. fileciteturn0file0L93-L105
+ÖDR'nin uygulanabilirlik bölümünde Scapy, threading, ctypes, os, sqlite, datetime, sys ve time kütüphaneleri belirtilmiştir. Bu sürümde ağ gözlemleme, eşzamanlı çalışma, zaman ölçümü ve SQLite kayıt katmanı gerçek kod olarak uygulanmıştır.
 
 ## Takım
 
@@ -231,4 +251,4 @@ Raporda uygulanabilirlik için Scapy ve SQLite dahil çeşitli Python kütüphan
 
 ## Lisans
 
-MIT Lisansı. Ayrıntılar için `LICENSE` dosyasına bakın.
+MIT Lisansı.
