@@ -239,7 +239,7 @@ Bu uygulama, Free2Wins ÖDR'sinde tanımlanan temel proje yaklaşımını doğru
 - **Maliyet yaklaşımı:** Özel güvenlik donanımı yerine yazılım tabanlı ve hafif bir sensör.
 - **Teknoloji:** Python, Scapy, threading ve SQLite merkezli uygulama.
 
-ÖDR'nin uygulanabilirlik bölümünde Scapy, threading, ctypes, os, sqlite, datetime, sys ve time kütüphaneleri belirtilmiştir. Bu sürümde ağ gözlemleme, eşzamanlı çalışma, zaman ölçümü ve SQLite kayıt katmanı gerçek kod olarak uygulanmıştır.
+ÖDR'nin uygulanabilirlik bölümünde Scapy, threading, ctypes, os, sqlite, datetime, sys ve time kütüphaneleri belirtilmiştir. Bu sürümde ağ gözlemleme, eşzamanlı çalışma, zaman ölçümü, SQLite kayıt katmanı ve platforma göre yönetici/root yetkisi kontrolü gerçek kod olarak uygulanmıştır.
 
 ## Takım
 
