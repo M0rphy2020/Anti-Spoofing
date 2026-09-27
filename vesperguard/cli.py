@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -9,7 +10,7 @@ from scapy.all import sniff
 
 from .database import EventDatabase
 from .detector import ArpDetector
-from .latency import measure_latency
+from .latency import LatencyDetector, measure_latency
 from .models import ArpObservation
 from .network import extract_arp, inspect_network, resolve_mac
 
@@ -17,18 +18,19 @@ from .network import extract_arp, inspect_network, resolve_mac
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vesperguard",
-        description="VesperGuard — uç nokta ARP anomali tespit aracı.",
+        description="VesperGuard — uç nokta tabanlı aktif sniffing/ARP anomali tespit aracı.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     info = sub.add_parser("info", help="Yerel ağ bilgilerini gösterir.")
     info.add_argument("--interface")
 
-    monitor = sub.add_parser("monitor", help="ARP trafiğini izler.")
+    monitor = sub.add_parser("monitor", help="ARP ve ağ gecikmesini birlikte izler.")
     monitor.add_argument("--interface")
     monitor.add_argument("--database", default="data/vesperguard.db")
-    monitor.add_argument("--latency", action="store_true")
-    monitor.add_argument("--latency-interval", type=float, default=10.0)
+    monitor.add_argument("--latency-interval", type=float, default=5.0)
+    monitor.add_argument("--latency-target", help="Gecikme ölçülecek hedef. Varsayılan: ağ geçidi.")
+    monitor.add_argument("--no-latency", action="store_true")
 
     export = sub.add_parser("export", help="Olayları JSONL olarak dışa aktarır.")
     export.add_argument("--database", default="data/vesperguard.db")
@@ -49,10 +51,13 @@ def command_info(interface: str | None) -> int:
 def command_monitor(args: argparse.Namespace) -> int:
     info = inspect_network(args.interface)
     detector = ArpDetector(gateway_ip=info.gateway_ip)
+    latency_target = args.latency_target or info.gateway_ip
+
     print("VesperGuard başlatıldı.")
     print(f"Arayüz: {info.interface}")
     print(f"Ağ geçidi: {info.gateway_ip or 'bilinmiyor'}")
-    print("ARP trafiği izleniyor. Çıkmak için Ctrl+C.")
+    print(f"Gecikme hedefi: {latency_target or 'kapalı'}")
+    print("ARP trafiği ve gecikme anomalileri izleniyor. Çıkmak için Ctrl+C.")
 
     with EventDatabase(args.database) as database:
         if info.gateway_ip:
@@ -61,27 +66,43 @@ def command_monitor(args: argparse.Namespace) -> int:
                 detector.observations[info.gateway_ip] = gateway_mac
                 print(f"Ağ geçidi başlangıç MAC'i: {gateway_mac}")
 
-        last_latency = 0.0
+        stop = threading.Event()
+
+        def latency_worker() -> None:
+            if args.no_latency or not latency_target:
+                return
+            latency_detector = LatencyDetector(latency_target)
+            while not stop.is_set():
+                try:
+                    sample = measure_latency(latency_target)
+                    event = latency_detector.observe(sample)
+                    if event:
+                        database.add_latency(event)
+                        print(
+                            f"[{event.severity.value.upper()}][GECİKME] "
+                            f"{event.message}"
+                        )
+                except OSError as exc:
+                    print(f"[GECİKME] ölçüm hatası: {exc}", file=sys.stderr)
+                stop.wait(max(args.latency_interval, 0.5))
+
+        worker = threading.Thread(target=latency_worker, name="vesperguard-latency", daemon=True)
+        worker.start()
 
         def handle(packet: object) -> None:
-            nonlocal last_latency
             parsed = extract_arp(packet)
             if parsed is None:
                 return
             ip, mac = parsed
             event = detector.observe(ArpObservation(
-                ip=ip, mac=mac, interface=info.interface,
+                ip=ip,
+                mac=mac,
+                interface=info.interface,
                 timestamp=datetime.now(timezone.utc),
             ))
             if event:
                 database.add(event)
-                print(f"[{event.severity.value.upper()}] {event.message}")
-
-            if args.latency and info.gateway_ip and time.monotonic() - last_latency >= args.latency_interval:
-                sample = measure_latency(info.gateway_ip)
-                last_latency = time.monotonic()
-                value = f"{sample.milliseconds:.2f} ms" if sample.milliseconds is not None else "yanıt yok"
-                print(f"[GECİKME] {info.gateway_ip}: {value}")
+                print(f"[{event.severity.value.upper()}][ARP] {event.message}")
 
         try:
             sniff(iface=info.interface, filter="arp", prn=handle, store=False)
@@ -93,6 +114,9 @@ def command_monitor(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"Ağ izleme başlatılamadı: {exc}", file=sys.stderr)
             return 2
+        finally:
+            stop.set()
+            worker.join(timeout=2.0)
     return 0
 
 
