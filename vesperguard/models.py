@@ -32,11 +32,7 @@ class ArpEvent:
 
     @classmethod
     def now(cls, *, ip, old_mac, new_mac, interface, event_type, severity, message):
-        return cls(
-            ip=ip, old_mac=old_mac, new_mac=new_mac, interface=interface,
-            event_type=event_type, severity=severity, message=message,
-            timestamp=datetime.now(timezone.utc),
-        )
+        return cls(ip, old_mac, new_mac, interface, event_type, severity, message, datetime.now(timezone.utc))
 
 
 @dataclass(frozen=True)
@@ -57,12 +53,5 @@ class LatencyEvent:
     timestamp: datetime
 
     @classmethod
-    def now(cls, *, target, milliseconds, baseline_milliseconds,
-            threshold_milliseconds, severity, message):
-        return cls(
-            target=target, milliseconds=milliseconds,
-            baseline_milliseconds=baseline_milliseconds,
-            threshold_milliseconds=threshold_milliseconds,
-            severity=severity, message=message,
-            timestamp=datetime.now(timezone.utc),
-        )
+    def now(cls, *, target, milliseconds, baseline_milliseconds, threshold_milliseconds, severity, message):
+        return cls(target, milliseconds, baseline_milliseconds, threshold_milliseconds, severity, message, datetime.now(timezone.utc))
