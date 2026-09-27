@@ -90,7 +90,7 @@ ARP ve gecikme olayları SQLite'a kalıcı olarak yazılır. Her olay zaman damg
 | Seviye | Anlam |
 |---|---|
 | `BİLGİ` | Normal durum veya bilgilendirici olay |
-| `UYARI` | İncelenmesi gereken ARP/g gecikme anomalisi |
+| `UYARI` | İncelenmesi gereken ARP/gecikme anomalisi |
 | `KRİTİK` | Ağ geçidi MAC değişimi veya çok yüksek gecikme sıçraması gibi güçlü sinyal |
 
 Önem seviyesi saldırının kesin olarak gerçekleştiği anlamına gelmez; sensörün elde ettiği sinyalin risk seviyesini belirtir.
