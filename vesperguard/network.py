@@ -7,6 +7,10 @@ import subprocess
 from scapy.all import ARP, Ether, conf, get_if_addr, get_if_list, srp1
 
 
+_MAC_RE = re.compile(r"^(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$")
+_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
 @dataclass(frozen=True)
 class NetworkInfo:
     interface: str
@@ -37,8 +41,18 @@ def inspect_network(interface: str | None = None) -> NetworkInfo:
     return NetworkInfo(selected, get_if_addr(selected), discover_gateway())
 
 
+def _normalize_mac(value: str) -> str | None:
+    candidate = value.strip().replace("-", ":")
+    if not _MAC_RE.fullmatch(candidate):
+        return None
+    return candidate.lower()
+
+
 def _resolve_mac_from_os_cache(ip: str) -> str | None:
-    """İşletim sisteminin ARP önbelleğinden MAC adresini okumayı dener."""
+    """Windows ARP önbelleğinden verilen IPv4 adresinin MAC adresini okur."""
+    if not _IPV4_RE.fullmatch(ip.strip()):
+        return None
+
     try:
         result = subprocess.run(
             ["arp", "-a"],
@@ -52,13 +66,17 @@ def _resolve_mac_from_os_cache(ip: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
 
-    pattern = re.compile(
-        rf"\b{re.escape(ip)}\s+([0-9a-fA-F]{2}(?:[-:][0-9a-fA-F]{2}){5})\b"
-    )
-    match = pattern.search(result.stdout)
-    if not match:
-        return None
-    return match.group(1).replace("-", ":").lower()
+    target = ip.strip()
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != target:
+            continue
+
+        mac = _normalize_mac(fields[1])
+        if mac:
+            return mac
+
+    return None
 
 
 def resolve_mac(ip: str, interface: str | None = None, timeout: float = 2.0) -> str | None:
