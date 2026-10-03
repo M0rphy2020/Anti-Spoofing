@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
+import subprocess
 
 from scapy.all import ARP, Ether, conf, get_if_addr, get_if_list, srp1
 
@@ -35,7 +37,36 @@ def inspect_network(interface: str | None = None) -> NetworkInfo:
     return NetworkInfo(selected, get_if_addr(selected), discover_gateway())
 
 
+def _resolve_mac_from_os_cache(ip: str) -> str | None:
+    """İşletim sisteminin ARP önbelleğinden MAC adresini okumayı dener."""
+    try:
+        result = subprocess.run(
+            ["arp", "-a"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    pattern = re.compile(
+        rf"\b{re.escape(ip)}\s+([0-9a-fA-F]{2}(?:[-:][0-9a-fA-F]{2}){5})\b"
+    )
+    match = pattern.search(result.stdout)
+    if not match:
+        return None
+    return match.group(1).replace("-", ":").lower()
+
+
 def resolve_mac(ip: str, interface: str | None = None, timeout: float = 2.0) -> str | None:
+    # Önce işletim sisteminin ARP önbelleğini kullan.
+    cached = _resolve_mac_from_os_cache(ip)
+    if cached:
+        return cached
+
     packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=ip)
     answer = srp1(packet, iface=interface, timeout=timeout, verbose=False)
     if answer is None or not answer.haslayer(ARP):
