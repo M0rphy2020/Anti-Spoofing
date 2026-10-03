@@ -146,6 +146,17 @@ python -m vesperguard demo
 
 Demo; normal gecikme örnekleri, gecikme sıçraması ve ağ geçidi MAC değişimi senaryolarını çalıştırır. Gerçek paket göndermez, ARP zehirleme yapmaz ve ağ trafiğini değiştirmez.
 
+
+### Tanılama modu
+
+Gerçek ağ izleme sırasında uyarı gelmediğinde, sistemin gerçekten ARP paketlerini görüp görmediğini ve tespit hattının hangi aşamada olduğunu kontrol etmek için tanılama panelini kullanın:
+
+```bash
+python -m vesperguard monitor --diagnostic
+```
+
+Panelde ayrıca **ARP paketleri**, **ARP eşleşmeleri**, **latency ölçüm sayısı**, **baseline**, **anomaliler** ve **korelasyonlar** görünür. Örneğin ARP paket sayısı artıyor ancak ARP eşleşmesi/anomalisi oluşmuyorsa, dinleme çalışıyor fakat mevcut trafik bir MAC değişimi üretmiyor demektir. Paket sayısı da sıfırsa arayüz, yetki veya paket yakalama yapılandırması incelenmelidir.
+
 ### Gerçek ağ izleme
 
 Önce ağ ortamını kontrol edin:
