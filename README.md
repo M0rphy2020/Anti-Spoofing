@@ -92,6 +92,7 @@ Anti-Spoofing/
 │   ├── demo.py
 │   ├── detector.py
 │   ├── latency.py
+│   ├── lab.py
 │   ├── models.py
 │   └── network.py
 └── tests/
@@ -190,6 +191,75 @@ Olay dışa aktarma:
 ```bash
 python -m vesperguard export --database data/vesperguard.db --output olaylar.jsonl
 ```
+
+
+## İki bilgisayarlı güvenli Lab Mode
+
+Lab Mode, VesperGuard'ın ARP + gecikme korelasyonunu iki bilgisayar üzerinden doğrulamak için tasarlanmıştır. PC-1 üzerinde **Lab Server**, PC-2 üzerinde **Lab Client** çalışır. PC-2, gerçek ARP zehirleme veya MITM trafiği üretmez; yalnızca önceden tanımlı, sentetik güvenlik olaylarını TCP üzerinden PC-1'e gönderir. PC-1 bu olayları gerçek tespit/korelasyon mantığından geçirir ve otomatik JSON raporu üretir.
+
+\`\`\`text
+PC-2 — Lab Client  ── kontrollü JSON olayları ──>  PC-1 — Lab Server
+                                                       │
+                                                       ├── EventCorrelator
+                                                       └── lab_report.json
+\`\`\`
+
+### PC-1: Lab Server
+
+PC-1'de:
+
+\`\`\`powershell
+python -m vesperguard lab-server
+\`\`\`
+
+Varsayılan TCP portu \`8765\`'tir. Farklı port kullanmak için:
+
+\`\`\`powershell
+python -m vesperguard lab-server --port 8765 --output data/lab_report.json
+\`\`\`
+
+Windows Güvenlik Duvarı seçilen TCP portunda PC-2 bağlantısını engelliyorsa, yalnızca bu test için ilgili portu yerel laboratuvar ağında erişilebilir hale getirin.
+
+### PC-2: Lab Client
+
+PC-1'in yerel ağ adresini kullanarak:
+
+\`\`\`powershell
+python -m vesperguard lab-client --server 192.168.1.100
+\`\`\`
+
+Port farklıysa:
+
+\`\`\`powershell
+python -m vesperguard lab-client --server 192.168.1.100 --port 8765 --output data/lab_client_report.json
+\`\`\`
+
+İstemci test paketini gönderir, sunucunun oluşturduğu sonucu alır ve kendi tarafında JSON raporu saklar.
+
+### Otomatik Lab senaryoları
+
+| Senaryo | Beklenen sonuç |
+|---|---|
+| Tek başına latency anomalisi | Korelasyon yok |
+| Normal istemci MAC değişimi + latency | \`UYARI\` |
+| Gateway MAC değişimi + latency | \`KRİTİK\` |
+| Korelasyon penceresi dışında olay | Korelasyon yok |
+
+Rapor \`passed\`, \`passed_count\`, \`total_count\` ve her senaryonun beklenen/gerçek sonucunu içerir. Lab Mode gerçek ARP paketi göndermez, ağ yapılandırmasını değiştirmez ve uygulama payload'ı toplamaz.
+
+### Tek bilgisayarda Lab Suite
+
+İki bilgisayar gerektirmeden aynı senaryoları doğrulamak için:
+
+\`\`\`powershell
+python -m pytest tests/test_lab.py
+\`\`\`
+
+veya:
+
+\`\`\`powershell
+python tests/synthetic/test_detection_pipeline.py
+\`\`\`
 
 ## Korelasyon motoru
 
