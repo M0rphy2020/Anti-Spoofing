@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from scapy.all import conf, get_if_addr, get_if_list, srp1
-from scapy.layers.arp import ARP
-from scapy.layers.l2 import Ether
+from scapy.all import ARP, Ether, conf, get_if_addr, get_if_list, srp1
 
 
 @dataclass(frozen=True)
