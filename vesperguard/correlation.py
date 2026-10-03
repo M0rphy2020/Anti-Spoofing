@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from threading import Lock
 
 from .models import ArpEvent, LatencyEvent, Severity
 
@@ -26,6 +27,7 @@ class EventCorrelator:
         self.arp_events: deque[ArpEvent] = deque()
         self.latency_events: deque[LatencyEvent] = deque()
         self._last_emitted: dict[str, datetime] = {}
+        self._lock = Lock()
         self.window_seconds = window_seconds
 
     def _prune(self, now: datetime) -> None:
@@ -43,45 +45,45 @@ class EventCorrelator:
         return True
 
     def observe_arp(self, event: ArpEvent) -> CorrelationEvent | None:
-        self.arp_events.append(event)
-        self._prune(event.timestamp)
-        return self._match_arp(event)
+        with self._lock:
+            self.arp_events.append(event)
+            self._prune(event.timestamp)
+            return self._match_arp(event)
 
     def observe_latency(self, event: LatencyEvent) -> CorrelationEvent | None:
-        self.latency_events.append(event)
-        self._prune(event.timestamp)
-        return self._match_latency(event)
+        with self._lock:
+            self.latency_events.append(event)
+            self._prune(event.timestamp)
+            return self._match_latency(event)
+
+    def _build_event(self, arp: ArpEvent, latency: LatencyEvent) -> CorrelationEvent | None:
+        key = f"{arp.ip}:{latency.target}"
+        if not self._allowed(key, max(arp.timestamp, latency.timestamp)):
+            return None
+
+        severity = Severity.KRITIK if arp.severity == Severity.KRITIK else Severity.UYARI
+        return CorrelationEvent(
+            timestamp=max(arp.timestamp, latency.timestamp),
+            severity=severity,
+            arp_event_type=arp.event_type,
+            target=latency.target,
+            window_seconds=self.window_seconds,
+            message=(
+                f"ARP anomalisi ile gecikme anomalisi {self.window_seconds:.0f} saniyelik "
+                f"pencerede birlikte görüldü: {arp.message} | {latency.message}"
+            ),
+        )
 
     def _match_arp(self, arp: ArpEvent) -> CorrelationEvent | None:
         candidates = [e for e in self.latency_events if abs(e.timestamp - arp.timestamp) <= self.window]
         if not candidates:
             return None
         latency = min(candidates, key=lambda e: abs(e.timestamp - arp.timestamp))
-        key = f"{arp.ip}:{latency.target}"
-        if not self._allowed(key, arp.timestamp):
-            return None
-        severity = Severity.KRITIK if arp.severity == Severity.KRITIK else Severity.UYARI
-        return CorrelationEvent(
-            timestamp=max(arp.timestamp, latency.timestamp), severity=severity,
-            arp_event_type=arp.event_type, target=latency.target,
-            window_seconds=self.window_seconds,
-            message=(f"ARP anomalisi ile gecikme anomalisi {self.window_seconds:.0f} saniyelik "
-                     f"pencerede birlikte görüldü: {arp.message} | {latency.message}"),
-        )
+        return self._build_event(arp, latency)
 
     def _match_latency(self, latency: LatencyEvent) -> CorrelationEvent | None:
         candidates = [e for e in self.arp_events if abs(e.timestamp - latency.timestamp) <= self.window]
         if not candidates:
             return None
         arp = min(candidates, key=lambda e: abs(e.timestamp - latency.timestamp))
-        key = f"{arp.ip}:{latency.target}"
-        if not self._allowed(key, latency.timestamp):
-            return None
-        severity = Severity.KRITIK if arp.severity == Severity.KRITIK else Severity.UYARI
-        return CorrelationEvent(
-            timestamp=max(arp.timestamp, latency.timestamp), severity=severity,
-            arp_event_type=arp.event_type, target=latency.target,
-            window_seconds=self.window_seconds,
-            message=(f"ARP anomalisi ile gecikme anomalisi {self.window_seconds:.0f} saniyelik "
-                     f"pencerede birlikte görüldü: {arp.message} | {latency.message}"),
-        )
+        return self._build_event(arp, latency)
