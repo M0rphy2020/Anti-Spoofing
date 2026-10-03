@@ -34,6 +34,47 @@ sudo python -m vesperguard monitor
 python -m vesperguard export --database data/vesperguard.db --output events.jsonl
 ```
 
+
+## Safe two-computer Lab Mode
+
+Lab Mode validates the ARP + latency correlation pipeline across two computers without generating ARP poisoning, MITM, or spoofed traffic.
+
+- **PC-1:** run the Lab Server.
+- **PC-2:** run the Lab Client.
+- The client sends a controlled JSON test request over TCP.
+- The server runs four synthetic scenarios through the real correlation engine and returns a JSON report.
+
+### PC-1
+
+\`\`\`powershell
+python -m vesperguard lab-server
+\`\`\`
+
+Optional:
+
+\`\`\`powershell
+python -m vesperguard lab-server --port 8765 --output data/lab_report.json
+\`\`\`
+
+### PC-2
+
+Replace the address with PC-1's LAN address:
+
+\`\`\`powershell
+python -m vesperguard lab-client --server 192.168.1.100
+\`\`\`
+
+The client stores the returned report in \`data/lab_client_report.json\` by default.
+
+### Scenarios
+
+1. Latency-only anomaly → no correlation
+2. Non-gateway MAC change + latency → WARNING
+3. Gateway MAC change + latency → CRITICAL
+4. Events outside the correlation window → no correlation
+
+No ARP packets are generated, no network configuration is changed, and application payloads are not collected.
+
 ## Detection model
 
 The detector maintains an IP-to-MAC observation table. When an IP address is observed with a different MAC address, an anomaly is emitted. Gateway changes are treated with higher severity.
