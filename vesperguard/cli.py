@@ -13,6 +13,7 @@ from .database import EventDatabase
 from .demo import run_demo
 from .detector import ArpDetector
 from .latency import LatencyDetector, measure_latency
+from .lab import run_lab_client, run_lab_server
 from .models import ArpObservation
 from .network import extract_arp, inspect_network, resolve_mac
 from .privileges import is_elevated, platform_name
@@ -43,7 +44,7 @@ class MonitorState:
     def update_latency_event(self, message: str) -> None:
         with self.lock:
             self.latency_events += 1
-            self.last_arp = self.last_arp
+            self.last_update = datetime.now(timezone.utc)
 
     def update_arp(self, message: str) -> None:
         with self.lock:
@@ -125,6 +126,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vesperguard", description="VesperGuard — uç nokta tabanlı aktif sniffing/ARP anomali tespit aracı.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="Gerçek ağ kullanmadan sentetik tespit demosu çalıştırır.")
+    lab_server = sub.add_parser("lab-server", help="İki bilgisayarlı güvenli Lab Mode sunucusunu başlatır.")
+    lab_server.add_argument("--host", default="0.0.0.0")
+    lab_server.add_argument("--port", type=int, default=8765)
+    lab_server.add_argument("--output", default="data/lab_report.json")
+    lab_client = sub.add_parser("lab-client", help="Lab Mode test paketini sunucuya gönderir ve raporu kaydeder.")
+    lab_client.add_argument("--server", required=True, help="Lab Server çalışan PC-1 adresi.")
+    lab_client.add_argument("--port", type=int, default=8765)
+    lab_client.add_argument("--output", default="data/lab_client_report.json")
     info = sub.add_parser("info", help="Yerel ağ bilgilerini gösterir.")
     info.add_argument("--interface")
     monitor = sub.add_parser("monitor", help="ARP ve ağ gecikmesini birlikte izler.")
@@ -279,6 +288,8 @@ def command_export(database: str, output: str) -> int:
 def main() -> int:
     args = build_parser().parse_args()
     if args.command == "demo": return run_demo()
+    if args.command == "lab-server": return run_lab_server(args.host, args.port, args.output)
+    if args.command == "lab-client": return run_lab_client(args.server, args.port, args.output)
     if args.command == "info": return command_info(args.interface)
     if args.command == "monitor": return command_monitor(args)
     if args.command == "export": return command_export(args.database, args.output)
