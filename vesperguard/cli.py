@@ -27,6 +27,8 @@ class MonitorState:
         self.measurements = 0
         self.latency_events = 0
         self.arp_events = 0
+        self.arp_packets = 0
+        self.arp_mappings = 0
         self.correlations = 0
         self.last_latency: float | None = None
         self.baseline: float | None = None
@@ -44,6 +46,13 @@ class MonitorState:
     def update_latency_event(self, message: str) -> None:
         with self.lock:
             self.latency_events += 1
+            self.last_update = datetime.now(timezone.utc)
+
+    def observe_arp_packet(self, mapping: bool = False) -> None:
+        with self.lock:
+            self.arp_packets += 1
+            if mapping:
+                self.arp_mappings += 1
             self.last_update = datetime.now(timezone.utc)
 
     def update_arp(self, message: str) -> None:
@@ -64,6 +73,8 @@ class MonitorState:
                 "measurements": self.measurements,
                 "latency_events": self.latency_events,
                 "arp_events": self.arp_events,
+                "arp_packets": self.arp_packets,
+                "arp_mappings": self.arp_mappings,
                 "correlations": self.correlations,
                 "last_latency": self.last_latency,
                 "baseline": self.baseline,
@@ -111,6 +122,8 @@ def _print_monitor_panel(
     print(f"Son gecikme        : {latency_text}")
     print(f"Baseline           : {baseline_text}")
     print(f"Gecikme anomalisi  : {data['latency_events']}")
+    print(f"ARP paketleri      : {data['arp_packets']}")
+    print(f"ARP eşleşmeleri    : {data['arp_mappings']}")
     print(f"ARP anomalisi      : {data['arp_events']}")
     print(f"Korelasyon         : {data['correlations']}")
     print(f"Son güncelleme     : {update_text}")
@@ -143,6 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
     monitor.add_argument("--latency-target", help="Gecikme ölçülecek hedef. Varsayılan: ağ geçidi.")
     monitor.add_argument("--correlation-window", type=float, default=30.0, help="ARP ve gecikme olaylarının ilişkilendirileceği saniye penceresi.")
     monitor.add_argument("--no-latency", action="store_true")
+    monitor.add_argument("--diagnostic", action="store_true", help="ARP paketleri ve tespit hattı sayaçlarını ayrıntılı gösterir.")
     export = sub.add_parser("export", help="Olayları JSONL olarak dışa aktarır.")
     export.add_argument("--database", default="data/vesperguard.db")
     export.add_argument("--output", required=True)
@@ -176,6 +190,8 @@ def command_monitor(args: argparse.Namespace) -> int:
     if not is_elevated():
         print("[UYARI] Paket dinleme için yönetici/root yetkisi gerekebilir.")
     print("Canlı panel hazırlanıyor...")
+    if args.diagnostic:
+        print("[DIAGNOSTIC] ARP paketleri, eşleşmeler, latency ve korelasyon sayaçları izlenecek.")
 
     with EventDatabase(args.database) as database:
         if info.gateway_ip:
@@ -231,10 +247,12 @@ def command_monitor(args: argparse.Namespace) -> int:
         panel.start()
 
         def handle(packet: object) -> None:
+            state.observe_arp_packet()
             parsed = extract_arp(packet)
             if parsed is None:
                 return
             ip, mac = parsed
+            state.observe_arp_packet(mapping=True)
             event = detector.observe(
                 ArpObservation(
                     ip=ip,
