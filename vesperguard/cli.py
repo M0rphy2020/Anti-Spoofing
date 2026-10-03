@@ -80,7 +80,7 @@ def command_monitor(args: argparse.Namespace) -> int:
             latency_detector = LatencyDetector(latency_target)
             while not stop.is_set():
                 try:
-                    sample = measure_latency(latency_target)
+                    sample = measure_latency(latency_target, interface=info.interface)
                     event = latency_detector.observe(sample)
                     if event:
                         database.add_latency(event)
