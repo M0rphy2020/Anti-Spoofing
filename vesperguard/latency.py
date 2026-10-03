@@ -5,15 +5,38 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 
-from scapy.all import sr1
+from scapy.all import Ether, conf, sr1, srp1
 from scapy.layers.inet import ICMP, IP
+
+from .network import resolve_mac
 
 from .models import LatencyEvent, LatencySample, Severity
 
 
-def measure_latency(target: str, timeout: float = 2.0) -> LatencySample:
+def _next_hop_ip(target: str) -> str:
+    try:
+        route = conf.route.route(target)
+        gateway = route[2]
+        return target if not gateway or gateway == "0.0.0.0" else str(gateway)
+    except Exception:
+        return target
+
+
+def measure_latency(target: str, timeout: float = 2.0, interface: str | None = None) -> LatencySample:
     started = time.perf_counter()
-    response = sr1(IP(dst=target) / ICMP(), timeout=timeout, verbose=False)
+    next_hop = _next_hop_ip(target)
+    mac = resolve_mac(next_hop, interface=interface, timeout=min(timeout, 1.0))
+
+    if mac:
+        response = srp1(
+            Ether(dst=mac) / IP(dst=target) / ICMP(),
+            iface=interface,
+            timeout=timeout,
+            verbose=False,
+        )
+    else:
+        response = sr1(IP(dst=target) / ICMP(), timeout=timeout, verbose=False)
+
     elapsed = None if response is None else (time.perf_counter() - started) * 1000
     return LatencySample(target, elapsed, datetime.now(timezone.utc))
 
