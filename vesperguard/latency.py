@@ -9,7 +9,6 @@ from scapy.all import Ether, conf, sr1, srp1
 from scapy.layers.inet import ICMP, IP
 
 from .network import resolve_mac
-
 from .models import LatencyEvent, LatencySample, Severity
 
 
@@ -71,14 +70,15 @@ class LatencyDetector:
         if value <= threshold:
             return None
 
-        ratio = value / baseline if baseline else 0.0
-        severity = Severity.KRITIK if ratio >= 3.0 else Severity.UYARI
         return LatencyEvent.now(
-            target=self.target, milliseconds=value,
-            baseline_milliseconds=baseline, threshold_milliseconds=threshold,
-            severity=severity,
+            target=self.target,
+            milliseconds=value,
+            baseline_milliseconds=baseline,
+            threshold_milliseconds=threshold,
+            severity=Severity.UYARI,
             message=(
                 f"{self.target} gecikmesi {value:.2f} ms; "
-                f"normal taban {baseline:.2f} ms, eşik {threshold:.2f} ms."
+                f"normal taban {baseline:.2f} ms, eşik {threshold:.2f} ms. "
+                f"Tek başına ağ saldırısı göstergesi değildir."
             ),
         )
