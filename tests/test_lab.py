@@ -1,4 +1,7 @@
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -23,3 +26,14 @@ def test_lab_server_rejects_oversized_requests():
     finally:
         server.close()
         client.close()
+
+
+def test_synthetic_pipeline_script_runs_successfully():
+    script = Path(__file__).parent / "synthetic" / "test_detection_pipeline.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
