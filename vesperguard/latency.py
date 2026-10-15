@@ -75,7 +75,7 @@ class LatencyDetector:
             return None
 
         # Exclude outliers from the rolling baseline so one spike cannot poison it.
-        return LatencyEvent.now(
+        return LatencyEvent(
             target=self.target,
             milliseconds=value,
             baseline_milliseconds=baseline,
@@ -86,4 +86,5 @@ class LatencyDetector:
                 f"normal taban {baseline:.2f} ms, eşik {threshold:.2f} ms. "
                 f"Tek başına ağ saldırısı göstergesi değildir."
             ),
+            timestamp=sample.timestamp,
         )
