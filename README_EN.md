@@ -77,9 +77,9 @@ No ARP packets are generated, no network configuration is changed, and applicati
 
 ## Detection model
 
-The detector maintains an IP-to-MAC observation table. When an IP address is observed with a different MAC address, an anomaly is emitted. Gateway changes are treated with higher severity.
+The detector validates ARP sender IP/MAC fields and maintains an IP-to-MAC observation table. When an IP address is observed with a different MAC address, an anomaly is emitted. Gateway changes are treated with higher severity. For a stronger first-observation check, operators can provide a gateway MAC verified from an independent trusted source via `--expected-gateway-mac`. A value copied only from the potentially poisoned local ARP cache is not an independent trust anchor.
 
-The result is intentionally described as an **ARP anomaly** rather than proof of sniffing. ARP spoofing can facilitate traffic interception, but an ARP observation alone does not prove that traffic was actually captured.
+The result is intentionally described as an **ARP anomaly** rather than proof of sniffing. Correlation is limited to the same IP target or a configured gateway affecting a routed target, rather than joining any two nearby-in-time events. Lab requests are bounded by a payload size limit, socket timeout, and concurrent-client cap. ARP spoofing can facilitate traffic interception, but an ARP observation alone does not prove that traffic was actually captured.
 
 ## Safety
 

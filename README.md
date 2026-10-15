@@ -35,13 +35,13 @@
 
 ### 1. Ağ keşfi
 
-Başlangıçta Scapy üzerinden aktif ağ arayüzü, yerel IP ve varsayılan ağ geçidi belirlenir. Ağ geçidinin mevcut MAC adresi ayrıca ARP sorgusuyla alınarak başlangıç güven profiline dahil edilir.
+Başlangıçta Scapy üzerinden ağ arayüzü, yerel IP ve ağ geçidi belirlenir. İşletim sisteminin ARP önbelleğinden alınan MAC yalnızca gözlenen başlangıç referansıdır; bağımsız olarak doğrulanmış bir güven kaynağı sayılmaz. Güvenilir bir MAC adresini yönlendirici yönetim arayüzü, cihaz etiketi veya ağ yöneticisi gibi ayrı bir kaynaktan doğrulayabiliyorsanız `--expected-gateway-mac` ile sağlayabilirsiniz.
 
 ### 2. ARP gözlemleme
 
 Sensör yalnızca ARP paketlerini dinler. Her gözlem IP adresi, MAC adresi, arayüz ve zaman damgasıyla işlenir.
 
-Aynı IP daha önce başka bir MAC ile görülmüşse olay oluşturulur. Özellikle ağ geçidi eşleşmesinin değişmesi kritik seviyede işaretlenir.
+Geçerli bir IPv4 sender-IP ve unicast MAC içeren ARP isteği/yanıtı işlenir. Problar (0.0.0.0) ve geçersiz/multicast MAC eşleşmeleri tespit tablosuna alınmaz. Aynı IP farklı MAC ile görülürse olay oluşturulur. Operatör tarafından doğrulanmış eşleşmeler, ilk paket geldiğinde dahi karşılaştırılır; ağ geçidi uyuşmazlığı kritik işaretlenir.
 
 Bu, ARP spoofing/poisoning davranışının güçlü bir göstergesidir; ancak tek başına gerçek trafik yakalandığının matematiksel kanıtı olarak yorumlanmaz.
 
@@ -179,6 +179,14 @@ Belirli arayüz:
 sudo python -m vesperguard monitor --interface eth0
 ```
 
+Güvenilir başka bir kaynaktan doğrulanmış ağ geçidi MAC adresiyle izleme:
+
+```bash
+sudo python -m vesperguard monitor --expected-gateway-mac 02:11:22:33:44:55
+```
+
+Örnek MAC'i kendi ağındaki doğrulanmış değerle değiştir. Aynı şüpheli ARP önbelleğinden kopyalanan değer bağımsız bir güven referansı oluşturmaz. Bu seçenek, saldırgan eşleşmeyi izleme başlamadan önce değiştirmiş olsa bile farklı MAC gözlemini yakalamaya yardımcı olur.
+
 Varsayılan olarak gecikme sensörü ağ geçidini hedef alır ve 5 saniyelik aralıklarla çalışır.
 
 Özel hedef:
@@ -284,7 +292,7 @@ Korelasyon olayları SQLite'taki ayrı `correlation_events` tablosuna yazılır 
 sudo python -m vesperguard monitor --correlation-window 30
 ~~~
 
-Korelasyon, sniffing gerçekleştiğinin kesin kanıtı değildir; bağımsız sinyallerin birlikte görülmesini daha güçlü bir güvenlik anomalisi olarak sınıflandırır.
+Korelasyon yalnızca aynı IP'nin ARP değişimi ile o hedefin gecikme anomalisi arasında veya bilinen ağ geçidi değişimi ile yönlendirilmiş hedefin gecikme anomalisi arasında kurulur. Yalnızca zamansal yakınlıkla ilgisiz cihaz olaylarını birleştirmez. Bu yine de saldırının kanıtı değildir; yalnızca ilişkili sinyalleri öne çıkarır.
 
 ## Tespit mantığının önemli sınırı
 

@@ -27,14 +27,14 @@ def test_same_mac_is_ignored():
 def test_mac_change_creates_warning():
     detector = ArpDetector()
     detector.observe(obs("192.168.1.10", "aa:bb:cc:dd:ee:ff"))
-    event = detector.observe(obs("192.168.1.10", "11:22:33:44:55:66"))
+    event = detector.observe(obs("192.168.1.10", "12:22:33:44:55:66"))
     assert event and event.severity == Severity.UYARI
 
 
 def test_gateway_change_is_critical():
     detector = ArpDetector(gateway_ip="192.168.1.1")
     detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff"))
-    event = detector.observe(obs("192.168.1.1", "11:22:33:44:55:66"))
+    event = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66"))
     assert event and event.severity == Severity.KRITIK
 
 
@@ -60,7 +60,7 @@ def test_detector_preserves_observation_timestamp():
     detector = ArpDetector(gateway_ip="192.168.1.1")
     detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff", base))
     changed_at = base + timedelta(seconds=7)
-    event = detector.observe(obs("192.168.1.1", "11:22:33:44:55:66", changed_at))
+    event = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66", changed_at))
     assert event is not None
     assert event.timestamp == changed_at
 
@@ -76,11 +76,44 @@ def test_latency_outlier_does_not_contaminate_baseline():
     assert detector.baseline < 20.0
 
 
+def test_trusted_gateway_mapping_detects_a_poisoned_first_observation():
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    detector = ArpDetector(
+        gateway_ip="192.168.1.1",
+        trusted_mappings={"192.168.1.1": "aa:bb:cc:dd:ee:ff"},
+    )
+    event = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66", base))
+    assert event is not None
+    assert event.severity == Severity.KRITIK
+    assert event.event_type == "trusted_gateway_mac_mismatch"
+    assert event.old_mac == "aa:bb:cc:dd:ee:ff"
+
+
+def test_trusted_gateway_mapping_deduplicates_repeated_observations_and_recovers():
+    detector = ArpDetector(
+        gateway_ip="192.168.1.1",
+        trusted_mappings={"192.168.1.1": "aa:bb:cc:dd:ee:ff"},
+    )
+    first = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66"))
+    repeated = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66"))
+    recovered = detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff"))
+    assert first is not None
+    assert repeated is None
+    assert recovered is None
+    assert detector.observe(obs("192.168.1.1", "12:22:33:44:55:66")) is not None
+
+
+def test_detector_ignores_invalid_ip_and_non_unicast_mac():
+    detector = ArpDetector()
+    assert detector.observe(obs("0.0.0.0", "aa:bb:cc:dd:ee:ff")) is None
+    assert detector.observe(obs("192.168.1.2", "01:00:5e:00:00:01")) is None
+
+
 def test_gateway_arp_and_latency_are_critical_when_correlated():
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     arp_detector = ArpDetector(gateway_ip="192.168.1.1")
     arp_detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff", base))
-    arp_event = arp_detector.observe(obs("192.168.1.1", "11:22:33:44:55:66", base + timedelta(seconds=5)))
+    arp_event = arp_detector.observe(obs("192.168.1.1", "12:22:33:44:55:66", base + timedelta(seconds=5)))
     latency_event = LatencyEvent(
         "192.168.1.1", 40.0, 10.0, 25.0, Severity.UYARI,
         "gecikme sıçraması", base + timedelta(seconds=8)
@@ -92,13 +125,47 @@ def test_gateway_arp_and_latency_are_critical_when_correlated():
     assert combined.severity == Severity.KRITIK
 
 
-def test_non_gateway_arp_and_latency_correlation_stays_warning():
+def test_unrelated_client_arp_and_gateway_latency_are_not_correlated():
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     arp_detector = ArpDetector()
     arp_detector.observe(obs("192.168.1.10", "aa:bb:cc:dd:ee:ff", base))
-    arp_event = arp_detector.observe(obs("192.168.1.10", "11:22:33:44:55:66", base + timedelta(seconds=5)))
+    arp_event = arp_detector.observe(obs("192.168.1.10", "12:22:33:44:55:66", base + timedelta(seconds=5)))
     latency_event = LatencyEvent(
         "192.168.1.1", 40.0, 10.0, 25.0, Severity.UYARI,
+        "gecikme sıçraması", base + timedelta(seconds=8)
+    )
+    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.168.1.1")
+    correlator.observe_arp(arp_event)
+    assert correlator.observe_latency(latency_event) is None
+
+
+def test_gateway_arp_can_correlate_with_a_routed_target():
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    arp_detector = ArpDetector(gateway_ip="192.168.1.1")
+    arp_detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff", base))
+    arp_event = arp_detector.observe(obs("192.168.1.1", "12:22:33:44:55:66", base + timedelta(seconds=5)))
+    latency_event = LatencyEvent(
+        "1.1.1.1", 40.0, 10.0, 25.0, Severity.UYARI,
+        "gecikme sıçraması", base + timedelta(seconds=8)
+    )
+    correlator = EventCorrelator(
+        window_seconds=30,
+        gateway_ip="192.168.1.1",
+        gateway_routed_targets={"1.1.1.1"},
+    )
+    correlator.observe_arp(arp_event)
+    combined = correlator.observe_latency(latency_event)
+    assert combined is not None
+    assert combined.severity == Severity.KRITIK
+
+
+def test_related_non_gateway_arp_and_target_latency_are_correlated_as_warning():
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    arp_detector = ArpDetector()
+    arp_detector.observe(obs("192.168.1.10", "aa:bb:cc:dd:ee:ff", base))
+    arp_event = arp_detector.observe(obs("192.168.1.10", "12:22:33:44:55:66", base + timedelta(seconds=5)))
+    latency_event = LatencyEvent(
+        "192.168.1.10", 40.0, 10.0, 25.0, Severity.UYARI,
         "gecikme sıçraması", base + timedelta(seconds=8)
     )
     correlator = EventCorrelator(window_seconds=30)
@@ -112,7 +179,7 @@ def test_events_outside_correlation_window_are_not_combined():
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     arp_detector = ArpDetector(gateway_ip="192.168.1.1")
     arp_detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff", base))
-    arp_event = arp_detector.observe(obs("192.168.1.1", "11:22:33:44:55:66", base + timedelta(seconds=1)))
+    arp_event = arp_detector.observe(obs("192.168.1.1", "12:22:33:44:55:66", base + timedelta(seconds=1)))
     latency_event = LatencyEvent(
         "192.168.1.1", 40.0, 10.0, 25.0, Severity.UYARI,
         "gecikme sıçraması", base + timedelta(seconds=40)

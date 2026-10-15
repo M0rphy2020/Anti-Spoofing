@@ -51,7 +51,7 @@ def run() -> int:
     arp_detector = ArpDetector()
     arp_detector.observe(observation(CLIENT, "aa:bb:cc:dd:ee:ff", base))
     client_arp = arp_detector.observe(
-        observation(CLIENT, "11:22:33:44:55:66", base + timedelta(seconds=2))
+        observation(CLIENT, "12:22:33:44:55:66", base + timedelta(seconds=2))
     )
     assert client_arp is not None
 
@@ -73,7 +73,7 @@ def run() -> int:
         observation(GATEWAY, "aa:bb:cc:dd:ee:ff", base)
     )
     gateway_arp = gateway_detector.observe(
-        observation(GATEWAY, "11:22:33:44:55:66", base + timedelta(seconds=4))
+        observation(GATEWAY, "12:22:33:44:55:66", base + timedelta(seconds=4))
     )
     assert gateway_arp is not None
     assert gateway_arp.severity == Severity.KRITIK

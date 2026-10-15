@@ -1,4 +1,8 @@
-from vesperguard.lab import run_lab_suite
+import socket
+
+import pytest
+
+from vesperguard.lab import _receive_line, run_lab_suite
 
 
 def test_lab_suite_is_safe_and_passes():
@@ -7,3 +11,15 @@ def test_lab_suite_is_safe_and_passes():
     assert report["arp_packets_sent"] is False
     assert report["passed"] is True
     assert report["passed_count"] == report["total_count"] == 4
+
+
+
+def test_lab_server_rejects_oversized_requests():
+    server, client = socket.socketpair()
+    try:
+        client.sendall(b"x" * 8193 + b"\n")
+        with pytest.raises(ValueError, match="boyut"):
+            _receive_line(server)
+    finally:
+        server.close()
+        client.close()
