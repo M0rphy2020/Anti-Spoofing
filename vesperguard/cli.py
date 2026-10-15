@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 
 from scapy.all import sniff
+from scapy.error import Scapy_Exception
 
 from .correlation import EventCorrelator
 from .database import EventDatabase
@@ -276,7 +277,7 @@ def command_monitor(args: argparse.Namespace) -> int:
                         correlated = correlator.observe_latency(event)
                         if correlated:
                             save_correlation(correlated)
-                except OSError as exc:
+                except (OSError, Scapy_Exception) as exc:
                     print(f"[GECİKME] ölçüm hatası: {exc}", file=sys.stderr)
                 stop.wait(max(args.latency_interval, 0.5))
 
@@ -328,12 +329,13 @@ def command_monitor(args: argparse.Namespace) -> int:
         except PermissionError:
             print("Paket dinlemek için yönetici/root yetkisi gerekir.", file=sys.stderr)
             return 2
-        except OSError as exc:
+        except (OSError, Scapy_Exception) as exc:
             print(f"Ağ izleme başlatılamadı: {exc}", file=sys.stderr)
             return 2
         finally:
             stop.set()
-            worker.join(timeout=2.0)
+            # Keep the database open until any in-flight, timeout-bounded probe has finished.
+            worker.join()
             panel.join(timeout=2.0)
             _clear_terminal()
             _print_monitor_panel(
