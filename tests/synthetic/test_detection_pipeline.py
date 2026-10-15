@@ -59,7 +59,7 @@ def run() -> int:
     correlator.observe_arp(client_arp)
     client_combined = correlator.observe_latency(
         LatencyEvent(
-            GATEWAY, 40.0, 10.0, 25.0, Severity.UYARI,
+            CLIENT, 40.0, 10.0, 25.0, Severity.UYARI,
             "sentetik latency spike",
             base + timedelta(seconds=3),
         )
