@@ -6,6 +6,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from scapy.all import Ether, conf, sr1, srp1
+from scapy.error import Scapy_Exception
 from scapy.layers.inet import ICMP, IP
 
 from .network import resolve_mac
@@ -23,17 +24,27 @@ def _next_hop_ip(target: str) -> str:
 
 def measure_latency(target: str, timeout: float = 2.0, interface: str | None = None) -> LatencySample:
     next_hop = _next_hop_ip(target)
-    mac = resolve_mac(next_hop, interface=interface, timeout=min(timeout, 1.0))
+    try:
+        mac = resolve_mac(next_hop, interface=interface, timeout=min(timeout, 1.0))
+    except (OSError, RuntimeError, Scapy_Exception):
+        # Without a usable Layer-2 capture provider on Windows, neighbour
+        # discovery may fail even though a Layer-3 ICMP probe can still work.
+        mac = None
 
     # Neighbour discovery is setup work, not part of the ICMP round-trip time.
     started = time.perf_counter()
     if mac:
-        response = srp1(
-            Ether(dst=mac) / IP(dst=target) / ICMP(),
-            iface=interface,
-            timeout=timeout,
-            verbose=False,
-        )
+        try:
+            response = srp1(
+                Ether(dst=mac) / IP(dst=target) / ICMP(),
+                iface=interface,
+                timeout=timeout,
+                verbose=False,
+            )
+        except (OSError, RuntimeError, Scapy_Exception):
+            # Fall back to the operating system's Layer-3 raw socket. This
+            # keeps latency measurement usable, but does not replace ARP capture.
+            response = sr1(IP(dst=target) / ICMP(), timeout=timeout, verbose=False)
     else:
         response = sr1(IP(dst=target) / ICMP(), timeout=timeout, verbose=False)
 
