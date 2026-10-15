@@ -22,10 +22,11 @@ def _next_hop_ip(target: str) -> str:
 
 
 def measure_latency(target: str, timeout: float = 2.0, interface: str | None = None) -> LatencySample:
-    started = time.perf_counter()
     next_hop = _next_hop_ip(target)
     mac = resolve_mac(next_hop, interface=interface, timeout=min(timeout, 1.0))
 
+    # Neighbour discovery is setup work, not part of the ICMP round-trip time.
+    started = time.perf_counter()
     if mac:
         response = srp1(
             Ether(dst=mac) / IP(dst=target) / ICMP(),
@@ -42,6 +43,10 @@ def measure_latency(target: str, timeout: float = 2.0, interface: str | None = N
 
 class LatencyDetector:
     def __init__(self, target: str, window: int = 30, warmup: int = 5) -> None:
+        if window < 1:
+            raise ValueError("window en az 1 olmalıdır.")
+        if warmup < 1 or warmup > window:
+            raise ValueError("warmup 1 ile window arasında olmalıdır.")
         self.target = target
         self.samples: deque[float] = deque(maxlen=window)
         self.warmup = warmup
@@ -65,11 +70,11 @@ class LatencyDetector:
         deviations = [abs(x - baseline) for x in self.samples]
         mad = statistics.median(deviations) if deviations else 0.0
         threshold = baseline + max(3.0 * mad, baseline * 0.75, 15.0)
-        self.samples.append(value)
-
         if value <= threshold:
+            self.samples.append(value)
             return None
 
+        # Exclude outliers from the rolling baseline so one spike cannot poison it.
         return LatencyEvent.now(
             target=self.target,
             milliseconds=value,

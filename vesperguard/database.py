@@ -44,9 +44,10 @@ class EventDatabase:
             self.connection.commit()
 
     def export_jsonl(self, output: str | Path) -> int:
-        arp = self.connection.execute("SELECT timestamp, ip AS target, old_mac, new_mac, interface, event_type, severity, message FROM arp_events").fetchall()
-        latency = self.connection.execute("SELECT timestamp, target, milliseconds, baseline_milliseconds, threshold_milliseconds, severity, message FROM latency_events").fetchall()
-        correlation = self.connection.execute("SELECT timestamp, target, arp_event_type, window_seconds, severity, message FROM correlation_events").fetchall()
+        with self._lock:
+            arp = self.connection.execute("SELECT timestamp, ip AS target, old_mac, new_mac, interface, event_type, severity, message FROM arp_events").fetchall()
+            latency = self.connection.execute("SELECT timestamp, target, milliseconds, baseline_milliseconds, threshold_milliseconds, severity, message FROM latency_events").fetchall()
+            correlation = self.connection.execute("SELECT timestamp, target, arp_event_type, window_seconds, severity, message FROM correlation_events").fetchall()
         rows = [dict(row) | {"category": "arp"} for row in arp]
         rows += [dict(row) | {"category": "latency"} for row in latency]
         rows += [dict(row) | {"category": "correlation"} for row in correlation]
@@ -55,7 +56,7 @@ class EventDatabase:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with output_path.open("w", encoding="utf-8") as handle:
             for row in rows:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\\n")
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
         return len(rows)
 
     def close(self) -> None:

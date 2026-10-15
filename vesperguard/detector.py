@@ -37,7 +37,7 @@ class ArpDetector:
             else f"Ağ geçidinin MAC adresi değişti: {previous} -> {mac}"
         )
 
-        return ArpEvent.now(
+        return ArpEvent(
             ip=observation.ip,
             old_mac=previous,
             new_mac=mac,
@@ -45,4 +45,5 @@ class ArpDetector:
             event_type=event_type,
             severity=severity,
             message=message,
+            timestamp=observation.timestamp,
         )
