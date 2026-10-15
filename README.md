@@ -116,7 +116,7 @@ Anti-Spoofing/
 - Scapy
 - Paket dinleme yetkisi
 - Linux/macOS veya uygun Windows ağ sürücüsü
-- Windows'ta gerektiğinde Npcap
+- Windows'ta ARP paketlerini yakalamak için Npcap gereklidir
 
 SQLite Python standart kütüphanesinin parçasıdır; ayrıca veritabanı sunucusu kurulması gerekmez.
 
@@ -143,6 +143,8 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 pip install -e ".[dev]"
 ```
+
+**Windows ARP izleme gereksinimi:** Scapy'nin ARP paketlerini dinleyebilmesi için [Npcap](https://npcap.com/#download) kurulu olmalıdır. Scapy'nin kurulum belgesi, Npcap kurulumunda WinPcap compatibility mode seçeneğinin kapalı bırakılmasını önerir. Kurulumdan sonra yeni bir terminal açın ve VesperGuard'ı yönetici olarak çalıştırın. Npcap yoksa ARP izleme başlayamaz; yalnızca Layer-3 gecikme ölçümüne geri dönmek tam izleme yerine geçmez.
 
 ## Kullanım
 
