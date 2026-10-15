@@ -55,6 +55,27 @@ def test_latency_detector_flags_large_spike_as_warning():
     assert event.milliseconds == 40.0
 
 
+def test_detector_preserves_observation_timestamp():
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    detector = ArpDetector(gateway_ip="192.168.1.1")
+    detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff", base))
+    changed_at = base + timedelta(seconds=7)
+    event = detector.observe(obs("192.168.1.1", "11:22:33:44:55:66", changed_at))
+    assert event is not None
+    assert event.timestamp == changed_at
+
+
+def test_latency_outlier_does_not_contaminate_baseline():
+    detector = LatencyDetector("192.168.1.1", window=10, warmup=5)
+    for value in (10.0, 10.2, 9.8, 10.1, 10.0):
+        detector.observe(sample(value))
+    event = detector.observe(sample(100.0))
+    assert event is not None
+    assert 100.0 not in detector.samples
+    assert detector.baseline is not None
+    assert detector.baseline < 20.0
+
+
 def test_gateway_arp_and_latency_are_critical_when_correlated():
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     arp_detector = ArpDetector(gateway_ip="192.168.1.1")

@@ -48,11 +48,14 @@ class MonitorState:
             self.latency_events += 1
             self.last_update = datetime.now(timezone.utc)
 
-    def observe_arp_packet(self, mapping: bool = False) -> None:
+    def observe_arp_packet(self) -> None:
         with self.lock:
             self.arp_packets += 1
-            if mapping:
-                self.arp_mappings += 1
+            self.last_update = datetime.now(timezone.utc)
+
+    def observe_arp_mapping(self) -> None:
+        with self.lock:
+            self.arp_mappings += 1
             self.last_update = datetime.now(timezone.utc)
 
     def update_arp(self, message: str) -> None:
@@ -252,7 +255,7 @@ def command_monitor(args: argparse.Namespace) -> int:
             if parsed is None:
                 return
             ip, mac = parsed
-            state.observe_arp_packet(mapping=True)
+            state.observe_arp_mapping()
             event = detector.observe(
                 ArpObservation(
                     ip=ip,

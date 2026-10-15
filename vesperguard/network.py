@@ -30,15 +30,34 @@ def choose_interface(preferred: str | None = None) -> str:
     return interfaces[0]
 
 
-def discover_gateway() -> str | None:
+def _interface_matches(route_interface: object, requested: str) -> bool:
+    route_names = {
+        str(route_interface),
+        str(getattr(route_interface, "name", "")),
+    }
+    if requested in route_names:
+        return True
+    try:
+        selected_device = conf.ifaces.dev_from_name(requested)
+        if route_interface == selected_device:
+            return True
+        device_name = str(getattr(selected_device, "name", ""))
+        return bool(device_name and device_name in route_names)
+    except Exception:
+        return False
+
+
+def discover_gateway(interface: str | None = None) -> str | None:
     route = conf.route.route("0.0.0.0")
-    gateway = route[2]
+    route_interface, gateway = route[0], route[2]
+    if interface and not _interface_matches(route_interface, interface):
+        return None
     return gateway if gateway and gateway != "0.0.0.0" else None
 
 
 def inspect_network(interface: str | None = None) -> NetworkInfo:
     selected = choose_interface(interface)
-    return NetworkInfo(selected, get_if_addr(selected), discover_gateway())
+    return NetworkInfo(selected, get_if_addr(selected), discover_gateway(selected))
 
 
 def _normalize_mac(value: str) -> str | None:

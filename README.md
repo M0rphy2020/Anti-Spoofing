@@ -1,5 +1,7 @@
 # VesperGuard
 
+[![CI](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml)
+
 **VesperGuard**, yerel ağlarda gerçekleşebilen aktif sniffing ve ARP tabanlı sahte yönlendirme/anomali risklerine karşı son kullanıcı cihazında çalışan, altyapıdan bağımsız bir uç nokta güvenlik sensörüdür.
 
 

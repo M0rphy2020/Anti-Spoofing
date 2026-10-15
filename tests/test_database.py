@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 
 from vesperguard.database import EventDatabase
 from vesperguard.models import ArpEvent, Severity
@@ -22,4 +23,8 @@ def test_event_persistence_and_export(tmp_path):
         db.add(event)
         assert db.export_jsonl(output) == 1
 
-    assert "gateway_mac_change" in output.read_text(encoding="utf-8")
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["event_type"] == "gateway_mac_change"
+    assert payload["category"] == "arp"
