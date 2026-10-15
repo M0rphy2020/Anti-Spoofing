@@ -34,6 +34,10 @@ sudo python -m vesperguard monitor
 python -m vesperguard export --database data/vesperguard.db --output events.jsonl
 ```
 
+### Windows packet-capture requirement
+
+Scapy requires [Npcap](https://npcap.com/#download) on Windows to capture ARP frames. Scapy's installation guide recommends leaving the WinPcap compatibility-mode option disabled during Npcap installation. After installing, open a fresh terminal and run the monitor as Administrator. Layer-3 ICMP latency may fall back to a native raw socket, but that does not replace Layer-2 ARP monitoring.
+
 
 ## Safe two-computer Lab Mode
 
