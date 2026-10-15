@@ -104,7 +104,7 @@ def _print_monitor_panel(
     running: bool = True,
 ) -> None:
     data = state.snapshot()
-    status = "AKTİF" if running else "DURDURULUYOR"
+    status = "AKTİF" if running else "DURDU"
     latency = data["last_latency"]
     baseline = data["baseline"]
     last_update = data["last_update"]
@@ -136,7 +136,7 @@ def _print_monitor_panel(
     print(f"Son ARP olayı      : {data['last_arp']}")
     print(f"Son korelasyon     : {data['last_correlation']}")
     print("-" * 72)
-    print("İzleme devam ediyor. Çıkmak için Ctrl+C.")
+    print("İzleme devam ediyor. Çıkmak için Ctrl+C." if running else "İzleme sonlandı.")
     print("=" * 72)
 
 
@@ -277,7 +277,7 @@ def command_monitor(args: argparse.Namespace) -> int:
                         correlated = correlator.observe_latency(event)
                         if correlated:
                             save_correlation(correlated)
-                except (OSError, Scapy_Exception) as exc:
+                except (OSError, RuntimeError, Scapy_Exception) as exc:
                     print(f"[GECİKME] ölçüm hatası: {exc}", file=sys.stderr)
                 stop.wait(max(args.latency_interval, 0.5))
 
@@ -329,8 +329,19 @@ def command_monitor(args: argparse.Namespace) -> int:
         except PermissionError:
             print("Paket dinlemek için yönetici/root yetkisi gerekir.", file=sys.stderr)
             return 2
-        except (OSError, Scapy_Exception) as exc:
+        except (OSError, RuntimeError, Scapy_Exception) as exc:
             print(f"Ağ izleme başlatılamadı: {exc}", file=sys.stderr)
+            detail = str(exc).lower()
+            if sys.platform == "win32" and any(
+                marker in detail for marker in ("layer 2", "winpcap", "npcap", "libpcap")
+            ):
+                print(
+                    "[ÇÖZÜM] Windows'ta ARP dinleme için Npcap kurulu olmalı. "
+                    "https://npcap.com/#download adresinden kurun, kurulurken "
+                    "WinPcap uyumluluk modunu kapalı bırakın ve terminali yönetici "
+                    "olarak yeniden açın. Bu katman olmadan ARP izleme çalışmaz.",
+                    file=sys.stderr,
+                )
             return 2
         finally:
             stop.set()

@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 from vesperguard.correlation import EventCorrelator
 from vesperguard.detector import ArpDetector
-from vesperguard.latency import LatencyDetector
+from vesperguard.latency import LatencyDetector, measure_latency
+from vesperguard import latency as latency_module
 from vesperguard.models import ArpObservation, LatencyEvent, LatencySample, Severity
 
 
@@ -200,3 +201,32 @@ def test_latency_detector_preserves_sample_timestamp():
 
     assert event is not None
     assert event.timestamp == spike_time
+
+
+
+def test_latency_falls_back_to_l3_when_layer2_probe_fails(monkeypatch):
+    monkeypatch.setattr(
+        latency_module,
+        "resolve_mac",
+        lambda *args, **kwargs: "aa:bb:cc:dd:ee:ff",
+    )
+
+    def fail_layer2(*args, **kwargs):
+        raise RuntimeError("Sniffing and sending packets is not available at layer 2")
+
+    monkeypatch.setattr(latency_module, "srp1", fail_layer2)
+    monkeypatch.setattr(latency_module, "sr1", lambda *args, **kwargs: object())
+
+    measured = measure_latency("192.168.1.1", interface="test0")
+    assert measured.milliseconds is not None
+
+
+def test_latency_falls_back_to_l3_when_mac_resolution_needs_layer2(monkeypatch):
+    def fail_mac_resolution(*args, **kwargs):
+        raise RuntimeError("winpcap is not installed")
+
+    monkeypatch.setattr(latency_module, "resolve_mac", fail_mac_resolution)
+    monkeypatch.setattr(latency_module, "sr1", lambda *args, **kwargs: object())
+
+    measured = measure_latency("192.168.1.1", interface="test0")
+    assert measured.milliseconds is not None
