@@ -90,16 +90,24 @@ Anti-Spoofing/
 │   ├── __main__.py
 │   ├── cli.py
 │   ├── config.py
+│   ├── correlation.py
 │   ├── database.py
 │   ├── demo.py
 │   ├── detector.py
-│   ├── latency.py
 │   ├── lab.py
+│   ├── latency.py
 │   ├── models.py
-│   └── network.py
+│   ├── network.py
+│   ├── privileges.py
+│   └── validation.py
 └── tests/
+    ├── synthetic/
+    │   └── test_detection_pipeline.py
+    ├── test_cli.py
     ├── test_database.py
-    └── test_detector.py
+    ├── test_detector.py
+    ├── test_lab.py
+    └── test_network.py
 ```
 
 ## Gereksinimler

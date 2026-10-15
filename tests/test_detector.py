@@ -187,3 +187,16 @@ def test_events_outside_correlation_window_are_not_combined():
     correlator = EventCorrelator(window_seconds=30)
     correlator.observe_arp(arp_event)
     assert correlator.observe_latency(latency_event) is None
+
+
+def test_latency_detector_preserves_sample_timestamp():
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    detector = LatencyDetector("192.168.1.1", window=10, warmup=5)
+    for index, value in enumerate((10.0, 10.2, 9.8, 10.1, 10.0)):
+        detector.observe(sample(value, base + timedelta(seconds=index)))
+
+    spike_time = base + timedelta(seconds=12)
+    event = detector.observe(sample(40.0, spike_time))
+
+    assert event is not None
+    assert event.timestamp == spike_time
