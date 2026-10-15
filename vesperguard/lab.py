@@ -11,6 +11,8 @@ from .correlation import EventCorrelator
 from .models import ArpEvent, LatencyEvent, Severity
 
 DEFAULT_PORT = 8765
+MAX_LAB_REQUEST_BYTES = 8192
+MAX_LAB_CLIENTS = 8
 
 
 @dataclass(frozen=True)
@@ -71,9 +73,9 @@ def run_lab_suite() -> dict:
     })
 
     # 2) Gateway olmayan ARP değişimi + latency: UYARI.
-    correlator = EventCorrelator(window_seconds=30)
+    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
     correlator.observe_arp(_arp(base + timedelta(seconds=1), gateway=False))
-    result = correlator.observe_latency(_latency(base + timedelta(seconds=4)))
+    result = correlator.observe_latency(_latency(base + timedelta(seconds=4), target="192.0.2.50"))
     results.append({
         "name": CASES[1].name,
         "description": CASES[1].description,
@@ -83,7 +85,7 @@ def run_lab_suite() -> dict:
     })
 
     # 3) Gateway ARP değişimi + latency: KRİTİK.
-    correlator = EventCorrelator(window_seconds=30)
+    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
     correlator.observe_arp(_arp(base + timedelta(seconds=6), gateway=True))
     result = correlator.observe_latency(_latency(base + timedelta(seconds=9)))
     results.append({
@@ -95,7 +97,7 @@ def run_lab_suite() -> dict:
     })
 
     # 4) Olaylar pencere dışında: korelasyon yok.
-    correlator = EventCorrelator(window_seconds=30)
+    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
     correlator.observe_arp(_arp(base + timedelta(seconds=12), gateway=True))
     result = correlator.observe_latency(_latency(base + timedelta(seconds=50)))
     results.append({
@@ -126,24 +128,32 @@ def save_report(report: dict, output: str | Path) -> Path:
 
 
 def _receive_line(connection: socket.socket) -> dict:
-    chunks = []
-    while True:
-        chunk = connection.recv(4096)
+    buffer = bytearray()
+    while len(buffer) <= MAX_LAB_REQUEST_BYTES:
+        chunk = connection.recv(min(4096, MAX_LAB_REQUEST_BYTES + 1 - len(buffer)))
         if not chunk:
             break
-        chunks.append(chunk)
-        if b"\n" in chunk:
-            break
-    payload = b"".join(chunks).splitlines()[0]
-    return json.loads(payload.decode("utf-8"))
+        buffer.extend(chunk)
+        newline = buffer.find(b"\n")
+        if newline >= 0:
+            if newline > MAX_LAB_REQUEST_BYTES:
+                raise ValueError("Lab isteği izin verilen boyutu aşıyor.")
+            payload = bytes(buffer[:newline])
+            request = json.loads(payload.decode("utf-8"))
+            if not isinstance(request, dict):
+                raise ValueError("Lab isteği bir JSON nesnesi olmalı.")
+            return request
+    raise ValueError("Lab isteği boş, tamamlanmamış veya izin verilen boyutu aşıyor.")
 
 
 def run_lab_server(host: str = "0.0.0.0", port: int = DEFAULT_PORT, output: str = "data/lab_report.json") -> int:
     stop = threading.Event()
+    client_slots = threading.BoundedSemaphore(MAX_LAB_CLIENTS)
 
     def handle(connection: socket.socket, address) -> None:
         with connection:
             try:
+                connection.settimeout(5.0)
                 request = _receive_line(connection)
                 if request.get("mode") != "lab":
                     raise ValueError("Geçersiz Lab Mode isteği.")
@@ -169,7 +179,17 @@ def run_lab_server(host: str = "0.0.0.0", port: int = DEFAULT_PORT, output: str 
                     connection, address = server.accept()
                 except socket.timeout:
                     continue
-                threading.Thread(target=handle, args=(connection, address), daemon=True).start()
+                if not client_slots.acquire(blocking=False):
+                    connection.close()
+                    continue
+
+                def run_client(client_connection: socket.socket, client_address) -> None:
+                    try:
+                        handle(client_connection, client_address)
+                    finally:
+                        client_slots.release()
+
+                threading.Thread(target=run_client, args=(connection, address), daemon=True).start()
         except KeyboardInterrupt:
             print("\nLab Server durduruldu.")
     return 0

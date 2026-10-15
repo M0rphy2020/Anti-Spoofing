@@ -17,6 +17,7 @@ from .lab import run_lab_client, run_lab_server
 from .models import ArpObservation
 from .network import extract_arp, inspect_network, resolve_mac
 from .privileges import is_elevated, platform_name
+from .validation import is_valid_unicast_mac, normalize_mac
 
 
 class MonitorState:
@@ -138,6 +139,12 @@ def _print_monitor_panel(
     print("=" * 72)
 
 
+def _expected_gateway_mac(value: str) -> str:
+    if not is_valid_unicast_mac(value):
+        raise argparse.ArgumentTypeError("Güvenilir gateway MAC'i geçerli bir unicast MAC olmalı.")
+    return normalize_mac(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vesperguard", description="VesperGuard — uç nokta tabanlı aktif sniffing/ARP anomali tespit aracı.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -157,6 +164,11 @@ def build_parser() -> argparse.ArgumentParser:
     monitor.add_argument("--database", default="data/vesperguard.db")
     monitor.add_argument("--latency-interval", type=float, default=5.0)
     monitor.add_argument("--latency-target", help="Gecikme ölçülecek hedef. Varsayılan: ağ geçidi.")
+    monitor.add_argument(
+        "--expected-gateway-mac",
+        type=_expected_gateway_mac,
+        help="Güvenilir bir kaynaktan doğruladığınız ağ geçidi MAC adresi; mevcut ARP önbelleğinden kopyalamayın.",
+    )
     monitor.add_argument("--correlation-window", type=float, default=30.0, help="ARP ve gecikme olaylarının ilişkilendirileceği saniye penceresi.")
     monitor.add_argument("--no-latency", action="store_true")
     monitor.add_argument("--diagnostic", action="store_true", help="ARP paketleri ve tespit hattı sayaçlarını ayrıntılı gösterir.")
@@ -180,8 +192,16 @@ def command_info(interface: str | None) -> int:
 
 def command_monitor(args: argparse.Namespace) -> int:
     info = inspect_network(args.interface)
-    detector = ArpDetector(gateway_ip=info.gateway_ip)
-    correlator = EventCorrelator(window_seconds=args.correlation_window)
+    trusted_mappings = (
+        {info.gateway_ip: args.expected_gateway_mac}
+        if info.gateway_ip and args.expected_gateway_mac
+        else {}
+    )
+    detector = ArpDetector(gateway_ip=info.gateway_ip, trusted_mappings=trusted_mappings)
+    correlator = EventCorrelator(
+        window_seconds=args.correlation_window,
+        gateway_ip=info.gateway_ip,
+    )
     latency_target = args.latency_target or info.gateway_ip
     state = MonitorState()
 
@@ -199,9 +219,32 @@ def command_monitor(args: argparse.Namespace) -> int:
     with EventDatabase(args.database) as database:
         if info.gateway_ip:
             gateway_mac = resolve_mac(info.gateway_ip, info.interface)
-            if gateway_mac:
-                detector.observations[info.gateway_ip] = gateway_mac
-                print(f"Ağ geçidi başlangıç MAC'i: {gateway_mac}")
+            if args.expected_gateway_mac:
+                print(f"Güvenilir ağ geçidi MAC referansı: {args.expected_gateway_mac} (operatör tarafından verildi)")
+                if gateway_mac:
+                    startup_event = detector.observe(ArpObservation(
+                        ip=info.gateway_ip,
+                        mac=gateway_mac,
+                        interface=info.interface,
+                        timestamp=datetime.now(timezone.utc),
+                    ))
+                    if startup_event:
+                        database.add(startup_event)
+                        state.update_arp(startup_event.message)
+                        correlator.observe_arp(startup_event)
+                        print(f"[{startup_event.severity.value.upper()}][ARP] {startup_event.message}")
+                else:
+                    print("[UYARI] Ağ geçidinin mevcut MAC adresi çözülemedi; ilk geçerli ARP gözlemi değerlendirilecek.")
+            else:
+                if gateway_mac:
+                    detector.observations[info.gateway_ip] = gateway_mac
+                    print(f"Gözlenen ağ geçidi başlangıç MAC'i: {gateway_mac} (bağımsız olarak doğrulanmadı)")
+                print(
+                    "[UYARI] Güvenilir başlangıç referansı verilmedi. "
+                    "Ağ geçidi MAC'i izleme sırasında değişirse tespit edilebilir; "
+                    "izleme başlamadan önceki bir zehirlenme kaçabilir. "
+                    "Bilinen doğru MAC'i --expected-gateway-mac ile sağlayın."
+                )
 
         stop = threading.Event()
 

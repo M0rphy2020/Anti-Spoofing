@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from threading import Lock
 
 from .models import ArpEvent, LatencyEvent, Severity
+from .validation import normalize_ipv4
 
 
 @dataclass(frozen=True)
@@ -19,11 +20,21 @@ class CorrelationEvent:
 
 
 class EventCorrelator:
-    """ARP ve gecikme anomalilerini zaman penceresinde ilişkilendirir."""
+    """Correlate temporally close events only when their network scope is related."""
 
-    def __init__(self, window_seconds: float = 30.0, cooldown_seconds: float = 30.0) -> None:
+    def __init__(
+        self,
+        window_seconds: float = 30.0,
+        cooldown_seconds: float = 30.0,
+        gateway_ip: str | None = None,
+    ) -> None:
+        if window_seconds <= 0:
+            raise ValueError("Korelasyon penceresi sıfırdan büyük olmalıdır.")
+        if cooldown_seconds < 0:
+            raise ValueError("Soğutma süresi negatif olamaz.")
         self.window = timedelta(seconds=window_seconds)
         self.cooldown = timedelta(seconds=cooldown_seconds)
+        self.gateway_ip = normalize_ipv4(gateway_ip) if gateway_ip else None
         self.arp_events: deque[ArpEvent] = deque()
         self.latency_events: deque[LatencyEvent] = deque()
         self._last_emitted: dict[str, datetime] = {}
@@ -31,11 +42,10 @@ class EventCorrelator:
         self.window_seconds = window_seconds
 
     def _prune(self, now: datetime) -> None:
-        cutoff = now - self.window
-        while self.arp_events and self.arp_events[0].timestamp < cutoff:
-            self.arp_events.popleft()
-        while self.latency_events and self.latency_events[0].timestamp < cutoff:
-            self.latency_events.popleft()
+        latest = max([now] + [event.timestamp for event in self.arp_events] + [event.timestamp for event in self.latency_events])
+        cutoff = latest - self.window
+        self.arp_events = deque(event for event in self.arp_events if event.timestamp >= cutoff)
+        self.latency_events = deque(event for event in self.latency_events if event.timestamp >= cutoff)
 
     def _allowed(self, key: str, now: datetime) -> bool:
         previous = self._last_emitted.get(key)
@@ -43,6 +53,13 @@ class EventCorrelator:
             return False
         self._last_emitted[key] = now
         return True
+
+    def _related(self, arp: ArpEvent, latency: LatencyEvent) -> bool:
+        # Gateway changes can affect routed targets; other ARP changes only
+        # correlate with latency measured for that same IP.
+        return arp.ip == latency.target or (
+            self.gateway_ip is not None and arp.ip == self.gateway_ip
+        )
 
     def observe_arp(self, event: ArpEvent) -> CorrelationEvent | None:
         with self._lock:
@@ -57,33 +74,35 @@ class EventCorrelator:
             return self._match_latency(event)
 
     def _build_event(self, arp: ArpEvent, latency: LatencyEvent) -> CorrelationEvent | None:
-        key = f"{arp.ip}:{latency.target}"
-        if not self._allowed(key, max(arp.timestamp, latency.timestamp)):
+        if not self._related(arp, latency):
             return None
-
+        key = f"{arp.ip}:{latency.target}:{arp.event_type}"
+        timestamp = max(arp.timestamp, latency.timestamp)
+        if not self._allowed(key, timestamp):
+            return None
         severity = Severity.KRITIK if arp.severity == Severity.KRITIK else Severity.UYARI
         return CorrelationEvent(
-            timestamp=max(arp.timestamp, latency.timestamp),
+            timestamp=timestamp,
             severity=severity,
             arp_event_type=arp.event_type,
             target=latency.target,
             window_seconds=self.window_seconds,
             message=(
-                f"ARP anomalisi ile gecikme anomalisi {self.window_seconds:.0f} saniyelik "
-                f"pencerede birlikte görüldü: {arp.message} | {latency.message}"
+                f"İlişkili ARP ve gecikme anomalileri {self.window_seconds:.0f} saniyelik "
+                f"pencerede görüldü: {arp.message} | {latency.message}"
             ),
         )
 
     def _match_arp(self, arp: ArpEvent) -> CorrelationEvent | None:
-        candidates = [e for e in self.latency_events if abs(e.timestamp - arp.timestamp) <= self.window]
+        candidates = [event for event in self.latency_events if abs(event.timestamp - arp.timestamp) <= self.window and self._related(arp, event)]
         if not candidates:
             return None
-        latency = min(candidates, key=lambda e: abs(e.timestamp - arp.timestamp))
+        latency = min(candidates, key=lambda event: abs(event.timestamp - arp.timestamp))
         return self._build_event(arp, latency)
 
     def _match_latency(self, latency: LatencyEvent) -> CorrelationEvent | None:
-        candidates = [e for e in self.arp_events if abs(e.timestamp - latency.timestamp) <= self.window]
+        candidates = [event for event in self.arp_events if abs(event.timestamp - latency.timestamp) <= self.window and self._related(event, latency)]
         if not candidates:
             return None
-        arp = min(candidates, key=lambda e: abs(e.timestamp - latency.timestamp))
+        arp = min(candidates, key=lambda event: abs(event.timestamp - latency.timestamp))
         return self._build_event(arp, latency)
