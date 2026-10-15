@@ -148,7 +148,11 @@ def test_gateway_arp_can_correlate_with_a_routed_target():
         "1.1.1.1", 40.0, 10.0, 25.0, Severity.UYARI,
         "gecikme sıçraması", base + timedelta(seconds=8)
     )
-    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.168.1.1")
+    correlator = EventCorrelator(
+        window_seconds=30,
+        gateway_ip="192.168.1.1",
+        gateway_routed_targets={"1.1.1.1"},
+    )
     correlator.observe_arp(arp_event)
     combined = correlator.observe_latency(latency_event)
     assert combined is not None

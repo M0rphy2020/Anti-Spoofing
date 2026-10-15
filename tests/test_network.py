@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from scapy.all import ARP, Ether
 
-from vesperguard.network import discover_gateway, extract_arp
+from vesperguard.network import discover_gateway, extract_arp, target_routes_via_gateway
 
 
 def test_gateway_is_returned_for_matching_interface():
@@ -40,3 +40,21 @@ def test_extract_arp_ignores_arp_probe_and_multicast_sender_mac():
 def test_extract_arp_ignores_unknown_arp_opcode():
     packet = Ether() / ARP(op=99, hwsrc="aa:bb:cc:dd:ee:ff", psrc="192.168.1.1")
     assert extract_arp(packet) is None
+
+
+
+def test_target_is_routed_through_gateway_on_selected_interface():
+    with patch(
+        "vesperguard.network.conf.route.route",
+        return_value=("eth0", "192.168.1.20", "192.168.1.1"),
+    ):
+        assert target_routes_via_gateway("1.1.1.1", "192.168.1.1", "eth0") is True
+        assert target_routes_via_gateway("1.1.1.1", "192.168.1.1", "wlan0") is False
+
+
+def test_on_link_target_is_not_mistaken_for_gateway_routed():
+    with patch(
+        "vesperguard.network.conf.route.route",
+        return_value=("eth0", "192.168.1.20", "0.0.0.0"),
+    ):
+        assert target_routes_via_gateway("192.168.1.50", "192.168.1.1", "eth0") is False

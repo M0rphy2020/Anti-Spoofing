@@ -62,6 +62,23 @@ def inspect_network(interface: str | None = None) -> NetworkInfo:
     return NetworkInfo(selected, get_if_addr(selected), discover_gateway(selected))
 
 
+def target_routes_via_gateway(target: str, gateway_ip: str, interface: str | None = None) -> bool:
+    """Return whether Scapy routes an IPv4 target through the supplied gateway/interface."""
+    normalized_target = normalize_ipv4(target)
+    normalized_gateway = normalize_ipv4(gateway_ip)
+    if not normalized_target or not normalized_gateway:
+        return False
+    if normalized_target == normalized_gateway:
+        return True
+    try:
+        route_interface, _, route_gateway = conf.route.route(normalized_target)
+    except Exception:
+        return False
+    if normalize_ipv4(str(route_gateway)) != normalized_gateway:
+        return False
+    return not interface or _interface_matches(route_interface, interface)
+
+
 def _normalize_mac(value: str) -> str | None:
     return normalize_mac(value) if is_valid_unicast_mac(value) else None
 

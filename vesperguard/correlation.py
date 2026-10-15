@@ -27,6 +27,7 @@ class EventCorrelator:
         window_seconds: float = 30.0,
         cooldown_seconds: float = 30.0,
         gateway_ip: str | None = None,
+        gateway_routed_targets: set[str] | None = None,
     ) -> None:
         if window_seconds <= 0:
             raise ValueError("Korelasyon penceresi sıfırdan büyük olmalıdır.")
@@ -35,6 +36,11 @@ class EventCorrelator:
         self.window = timedelta(seconds=window_seconds)
         self.cooldown = timedelta(seconds=cooldown_seconds)
         self.gateway_ip = normalize_ipv4(gateway_ip) if gateway_ip else None
+        self.gateway_routed_targets = {
+            normalized
+            for target in (gateway_routed_targets or set())
+            if (normalized := normalize_ipv4(target)) is not None
+        }
         self.arp_events: deque[ArpEvent] = deque()
         self.latency_events: deque[LatencyEvent] = deque()
         self._last_emitted: dict[str, datetime] = {}
@@ -58,7 +64,9 @@ class EventCorrelator:
         # Gateway changes can affect routed targets; other ARP changes only
         # correlate with latency measured for that same IP.
         return arp.ip == latency.target or (
-            self.gateway_ip is not None and arp.ip == self.gateway_ip
+            self.gateway_ip is not None
+            and arp.ip == self.gateway_ip
+            and latency.target in self.gateway_routed_targets
         )
 
     def observe_arp(self, event: ArpEvent) -> CorrelationEvent | None:

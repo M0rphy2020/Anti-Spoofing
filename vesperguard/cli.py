@@ -15,7 +15,7 @@ from .detector import ArpDetector
 from .latency import LatencyDetector, measure_latency
 from .lab import run_lab_client, run_lab_server
 from .models import ArpObservation
-from .network import extract_arp, inspect_network, resolve_mac
+from .network import extract_arp, inspect_network, resolve_mac, target_routes_via_gateway
 from .privileges import is_elevated, platform_name
 from .validation import is_valid_unicast_mac, normalize_mac
 
@@ -197,12 +197,18 @@ def command_monitor(args: argparse.Namespace) -> int:
         if info.gateway_ip and args.expected_gateway_mac
         else {}
     )
+    latency_target = args.latency_target or info.gateway_ip
+    gateway_routed_targets = set()
+    if info.gateway_ip and latency_target and target_routes_via_gateway(
+        latency_target, info.gateway_ip, info.interface
+    ):
+        gateway_routed_targets.add(latency_target)
     detector = ArpDetector(gateway_ip=info.gateway_ip, trusted_mappings=trusted_mappings)
     correlator = EventCorrelator(
         window_seconds=args.correlation_window,
         gateway_ip=info.gateway_ip,
+        gateway_routed_targets=gateway_routed_targets,
     )
-    latency_target = args.latency_target or info.gateway_ip
     state = MonitorState()
 
     print("VesperGuard başlatılıyor...")
