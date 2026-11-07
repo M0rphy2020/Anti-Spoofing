@@ -25,18 +25,32 @@ def test_same_mac_is_ignored():
     assert detector.observe(obs("192.168.1.10", "aa:bb:cc:dd:ee:ff")) is None
 
 
-def test_mac_change_creates_warning():
+def test_mac_change_creates_low_risk_event():
+    """Davranış değişikliği: tek başına istemci MAC değişimi artık LOW.
+
+    Eski davranış (UYARI) meşru sebeplerle (DHCP, interface değişimi, VM
+    yeniden yapılandırma) saldırı şüphesini aynı seviyeye koyuyordu. Risk,
+    ek sinyaller (flapping, duplicate claim, trusted çelişki, korelasyon)
+    biriktiğinde yükselir.
+    """
     detector = ArpDetector()
     detector.observe(obs("192.168.1.10", "aa:bb:cc:dd:ee:ff"))
     event = detector.observe(obs("192.168.1.10", "12:22:33:44:55:66"))
-    assert event and event.severity == Severity.UYARI
+    assert event and event.severity == Severity.LOW
+    assert event.risk_score == 20
 
 
-def test_gateway_change_is_critical():
+def test_gateway_change_with_learned_baseline_is_medium():
+    """Davranış değişikliği: öğrenilmiş baseline ile tek gateway MAC değişimi MEDIUM.
+
+    İlk görülen MAC bağımsız doğrulanmamışsa KRITIK iddiası dayanaksızdır;
+    KRITIK artık güven-çelişkisi veya çoklu sinyal korelasyonu gerektirir.
+    """
     detector = ArpDetector(gateway_ip="192.168.1.1")
     detector.observe(obs("192.168.1.1", "aa:bb:cc:dd:ee:ff"))
     event = detector.observe(obs("192.168.1.1", "12:22:33:44:55:66"))
-    assert event and event.severity == Severity.KRITIK
+    assert event and event.severity == Severity.MEDIUM
+    assert "insufficient_baseline" in event.signal_names
 
 
 def test_latency_detector_warms_up_before_alerting():

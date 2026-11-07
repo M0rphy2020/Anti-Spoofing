@@ -8,7 +8,10 @@ __pycache__/
 dist/
 build/
 data/*.db
+data/*.db-wal
+data/*.db-shm
 data/*.jsonl
+data/*.json
 .idea/
 .vscode/
 .DS_Store

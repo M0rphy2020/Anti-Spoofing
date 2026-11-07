@@ -3,119 +3,52 @@ from __future__ import annotations
 import json
 import socket
 import threading
-from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
-from .correlation import EventCorrelator
-from .models import ArpEvent, LatencyEvent, Severity
+from .scenarios import run_all_scenarios
 
 DEFAULT_PORT = 8765
 MAX_LAB_REQUEST_BYTES = 8192
 MAX_LAB_CLIENTS = 8
 
 
-@dataclass(frozen=True)
-class LabCase:
-    name: str
-    description: str
-
-
-CASES = (
-    LabCase("latency_only", "Tek başına latency anomalisi"),
-    LabCase("client_arp_latency", "Normal istemci MAC değişimi + latency"),
-    LabCase("gateway_arp_latency", "Gateway MAC değişimi + latency"),
-    LabCase("outside_window", "Korelasyon penceresi dışında kalan olaylar"),
-)
-
-
-def _arp(timestamp, *, gateway: bool) -> ArpEvent:
-    ip = "192.0.2.1" if gateway else "192.0.2.50"
-    severity = Severity.KRITIK if gateway else Severity.UYARI
-    return ArpEvent(
-        ip=ip,
-        old_mac="aa:bb:cc:dd:ee:01",
-        new_mac="aa:bb:cc:dd:ee:99",
-        interface="LAB-SIM",
-        event_type="gateway_mac_change" if gateway else "mac_change",
-        severity=severity,
-        message="LAB: kontrollü MAC değişimi simülasyonu",
-        timestamp=timestamp,
-    )
-
-
-def _latency(timestamp, *, target="192.0.2.1") -> LatencyEvent:
-    return LatencyEvent(
-        target=target,
-        milliseconds=80.0,
-        baseline_milliseconds=20.0,
-        threshold_milliseconds=45.0,
-        severity=Severity.UYARI,
-        message="LAB: kontrollü latency anomalisi simülasyonu",
-        timestamp=timestamp,
-    )
-
-
 def run_lab_suite() -> dict:
-    """Gerçek paket göndermeden tüm Lab Mode senaryolarını çalıştırır."""
-    base = datetime.now(timezone.utc).replace(microsecond=0)
+    """Gerçek paket göndermeden tüm senaryoları gerçek tespit hattından geçirir.
+
+    Senaryolar sentetik zaman çizelgeleridir (bkz. vesperguard.scenarios):
+    ARP paketi üretilmez, ağ yapılandırması değişmez, payload toplanmaz.
+    """
     results = []
+    for result in run_all_scenarios():
+        results.append(
+            {
+                "name": result.name,
+                "description": result.description,
+                "expected": (
+                    f"{result.positive and 'spoofing göstergesi' or 'göstergesiz'} | "
+                    f"önem aralığı doğrulaması + sinyal/güven kontrolü"
+                ),
+                "actual": (
+                    f"önem={result.peak_severity.value}, risk={result.peak_risk}, "
+                    f"güven={result.confidence:.2f}, "
+                    f"sinyaller={','.join(result.signals) or 'yok'}"
+                ),
+                "passed": result.passed,
+                "failures": list(result.failures),
+                "detail": result.to_dict(),
+            }
+        )
 
-    # 1) Latency tek başına: korelasyon yok.
-    correlator = EventCorrelator(window_seconds=30)
-    result = correlator.observe_latency(_latency(base))
-    results.append({
-        "name": CASES[0].name,
-        "description": CASES[0].description,
-        "expected": "UYARI (korelasyon yok)",
-        "actual": "UYARI (korelasyon yok)" if result is None else result.severity.name,
-        "passed": result is None,
-    })
-
-    # 2) Gateway olmayan ARP değişimi + latency: UYARI.
-    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
-    correlator.observe_arp(_arp(base + timedelta(seconds=1), gateway=False))
-    result = correlator.observe_latency(_latency(base + timedelta(seconds=4), target="192.0.2.50"))
-    results.append({
-        "name": CASES[1].name,
-        "description": CASES[1].description,
-        "expected": "UYARI",
-        "actual": result.severity.name if result else "KORELASYON YOK",
-        "passed": result is not None and result.severity == Severity.UYARI,
-    })
-
-    # 3) Gateway ARP değişimi + latency: KRİTİK.
-    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
-    correlator.observe_arp(_arp(base + timedelta(seconds=6), gateway=True))
-    result = correlator.observe_latency(_latency(base + timedelta(seconds=9)))
-    results.append({
-        "name": CASES[2].name,
-        "description": CASES[2].description,
-        "expected": "KRİTİK",
-        "actual": result.severity.name if result else "KORELASYON YOK",
-        "passed": result is not None and result.severity == Severity.KRITIK,
-    })
-
-    # 4) Olaylar pencere dışında: korelasyon yok.
-    correlator = EventCorrelator(window_seconds=30, gateway_ip="192.0.2.1")
-    correlator.observe_arp(_arp(base + timedelta(seconds=12), gateway=True))
-    result = correlator.observe_latency(_latency(base + timedelta(seconds=50)))
-    results.append({
-        "name": CASES[3].name,
-        "description": CASES[3].description,
-        "expected": "KORELASYON YOK",
-        "actual": "KORELASYON YOK" if result is None else result.severity.name,
-        "passed": result is None,
-    })
-
+    passed_count = sum(1 for item in results if item["passed"])
     return {
         "tool": "VesperGuard Lab Mode",
-        "generated_at": base.isoformat(),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
         "network_traffic_generated": False,
         "arp_packets_sent": False,
         "tests": results,
-        "passed": all(item["passed"] for item in results),
-        "passed_count": sum(item["passed"] for item in results),
+        "passed": passed_count == len(results),
+        "passed_count": passed_count,
         "total_count": len(results),
     }
 

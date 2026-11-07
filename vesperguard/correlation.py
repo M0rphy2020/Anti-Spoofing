@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock
 
-from .models import ArpEvent, LatencyEvent, Severity
+from . import config
+from . import scoring as sc
+from .models import ArpEvent, LatencyEvent, Severity, Signal
 from .validation import normalize_ipv4
 
 
@@ -17,15 +19,40 @@ class CorrelationEvent:
     target: str
     window_seconds: float
     message: str
+    risk_score: int = 0
+    confidence: float = 0.0
+    signals: tuple[Signal, ...] = ()
+
+    @property
+    def signal_names(self) -> tuple[str, ...]:
+        return tuple(signal.name for signal in self.signals)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "timestamp": self.timestamp.isoformat(),
+            "severity": self.severity.value,
+            "arp_event_type": self.arp_event_type,
+            "target": self.target,
+            "window_seconds": self.window_seconds,
+            "message": self.message,
+            "risk_score": self.risk_score,
+            "confidence": round(self.confidence, 3),
+            "signals": [signal.to_dict() for signal in self.signals],
+        }
 
 
 class EventCorrelator:
-    """Correlate temporally close events only when their network scope is related."""
+    """Correlate temporally close events only when their network scope is related.
+
+    Korelasyon bağımsız sensör anlaşmasını (ARP + gecikme) risk skoruna
+    ``correlated_sensors`` sinyali ile yansıtır; ARP olayının mevcut sinyal
+    ağırlıkları korunur ve gecikme sinyalleri eklenir.
+    """
 
     def __init__(
         self,
-        window_seconds: float = 30.0,
-        cooldown_seconds: float = 30.0,
+        window_seconds: float = config.CORRELATION_WINDOW_SECONDS,
+        cooldown_seconds: float = config.CORRELATION_COOLDOWN_SECONDS,
         gateway_ip: str | None = None,
         gateway_routed_targets: set[str] | None = None,
     ) -> None:
@@ -41,9 +68,9 @@ class EventCorrelator:
             for target in (gateway_routed_targets or set())
             if (normalized := normalize_ipv4(target)) is not None
         }
-        self.arp_events: deque[ArpEvent] = deque()
-        self.latency_events: deque[LatencyEvent] = deque()
-        self._last_emitted: dict[str, datetime] = {}
+        self.arp_events: deque[ArpEvent] = deque(maxlen=config.CORRELATION_MAX_TRACKED_KEYS)
+        self.latency_events: deque[LatencyEvent] = deque(maxlen=config.CORRELATION_MAX_TRACKED_KEYS)
+        self._last_emitted: OrderedDict[str, datetime] = OrderedDict()
         self._lock = Lock()
         self.window_seconds = window_seconds
 
@@ -57,6 +84,8 @@ class EventCorrelator:
         previous = self._last_emitted.get(key)
         if previous is not None and now - previous < self.cooldown:
             return False
+        while len(self._last_emitted) >= config.CORRELATION_MAX_TRACKED_KEYS:
+            self._last_emitted.popitem(last=False)
         self._last_emitted[key] = now
         return True
 
@@ -88,17 +117,54 @@ class EventCorrelator:
         timestamp = max(arp.timestamp, latency.timestamp)
         if not self._allowed(key, timestamp):
             return None
-        severity = Severity.KRITIK if arp.severity == Severity.KRITIK else Severity.UYARI
+
+        # Bağımsız sensör anlaşması: ARP sinyalleri korunur, gecikme
+        # sinyalleri ve korelasyon artışı eklenir.
+        signals: list[Signal] = list(arp.signals)
+        signals.append(
+            sc.signal(
+                sc.SIGNAL_LATENCY_ANOMALY,
+                config.WEIGHT_LATENCY_ANOMALY,
+                0.7,
+                f"Gecikme anomalisi: {latency.message}",
+            )
+        )
+        if latency.consecutive_anomalies >= config.LATENCY_TREND_CONSECUTIVE:
+            signals.append(
+                sc.signal(
+                    sc.SIGNAL_LATENCY_TREND,
+                    config.WEIGHT_LATENCY_TREND,
+                    0.7,
+                    f"{latency.consecutive_anomalies} ardışık gecikme anomalisi.",
+                )
+            )
+        signals.append(
+            sc.signal(
+                sc.SIGNAL_CORRELATED_SENSORS,
+                config.WEIGHT_CORRELATED_SENSORS,
+                1.0,
+                "ARP ve gecikme sensörleri aynı pencerede anlaştı.",
+            )
+        )
+
+        score = sc.compute_risk_score(signals)
+        severity = sc.severity_for_score(score)
+        confidence = min(0.95, max(arp.confidence, 0.55) + 0.10)
+        message = (
+            f"İlişkili ARP ve gecikme anomalileri {self.window_seconds:.0f} sn "
+            f"pencerede (risk={score}, güven={confidence:.2f}): "
+            f"{arp.message} | {latency.message}"
+        )
         return CorrelationEvent(
             timestamp=timestamp,
             severity=severity,
             arp_event_type=arp.event_type,
             target=latency.target,
             window_seconds=self.window_seconds,
-            message=(
-                f"İlişkili ARP ve gecikme anomalileri {self.window_seconds:.0f} saniyelik "
-                f"pencerede görüldü: {arp.message} | {latency.message}"
-            ),
+            message=message,
+            risk_score=score,
+            confidence=confidence,
+            signals=tuple(signals),
         )
 
     def _match_arp(self, arp: ArpEvent) -> CorrelationEvent | None:

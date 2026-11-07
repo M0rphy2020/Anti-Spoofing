@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from vesperguard.lab import _receive_line, run_lab_suite
+from vesperguard.scenarios import SCENARIO_NAMES
 
 
 def test_lab_suite_is_safe_and_passes():
@@ -13,7 +14,7 @@ def test_lab_suite_is_safe_and_passes():
     assert report["network_traffic_generated"] is False
     assert report["arp_packets_sent"] is False
     assert report["passed"] is True
-    assert report["passed_count"] == report["total_count"] == 4
+    assert report["passed_count"] == report["total_count"] == len(SCENARIO_NAMES)
 
 
 

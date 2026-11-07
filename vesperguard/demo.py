@@ -37,10 +37,21 @@ def run_demo() -> int:
         ip="192.168.1.1", mac="aa:bb:cc:dd:ee:ff", interface="demo", timestamp=base,
     ))
     arp_event = arp.observe(ArpObservation(
-        ip="192.168.1.1", mac="11:22:33:44:55:66", interface="demo",
+        ip="192.168.1.1", mac="12:22:33:44:55:66", interface="demo",
         timestamp=base + timedelta(seconds=1),
     ))
-    print(f"[ARP] gateway MAC değişimi -> {arp_event.severity.value if arp_event else 'normal'}")
+    if arp_event:
+        print(
+            f"[ARP] gateway MAC değişimi -> {arp_event.severity.value} "
+            f"(risk={arp_event.risk_score}, güven={arp_event.confidence:.2f})"
+        )
+        print(
+            "  sinyaller: " + ", ".join(arp_event.signal_names)
+        )
+        print(
+            "  not: güvenilir referans verilmediği için düşük güven raporlanır; "
+            "KRİTİK için ek sinyal/korelasyon gerekir."
+        )
 
     if arp_event and latency_event:
         synthetic_latency = LatencyEvent(
@@ -51,10 +62,14 @@ def run_demo() -> int:
         correlation = correlator.observe_arp(arp_event)
         if correlation is None:
             correlation = correlator.observe_latency(synthetic_latency)
-        print(
-            f"[KORELASYON] gateway MAC değişimi + gecikme anomalisi -> "
-            f"{correlation.severity.value if correlation else 'oluşmadı'}"
-        )
+        if correlation:
+            print(
+                f"[KORELASYON] gateway MAC değişimi + gecikme anomalisi -> "
+                f"{correlation.severity.value} (risk={correlation.risk_score}, "
+                f"güven={correlation.confidence:.2f})"
+            )
+        else:
+            print("[KORELASYON] oluşmadı")
 
     print("\nDemo tamamlandı. Gerçek ağ testi için 'vesperguard monitor' kullanılır.")
     return 0

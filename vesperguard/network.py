@@ -20,6 +20,18 @@ class NetworkInfo:
     gateway_ip: str | None
 
 
+@dataclass(frozen=True)
+class ArpPacketInfo:
+    """Doğrulanmış ARP gönderici eşlemesi ve davranışsal metadata."""
+
+    sender_ip: str
+    sender_mac: str
+    op: int
+    is_gratuitous: bool
+    target_ip: str | None
+    ether_src_mismatch: bool
+
+
 def choose_interface(preferred: str | None = None) -> str:
     if preferred:
         return preferred
@@ -139,18 +151,59 @@ def resolve_mac(ip: str, interface: str | None = None, timeout: float = 2.0) -> 
     return _normalize_mac(str(answer[ARP].hwsrc))
 
 
-def extract_arp(packet: object) -> tuple[str, str] | None:
-    """Extract valid ARP sender mappings, excluding probes and invalid L2 sources."""
+def extract_arp_details(packet: object) -> ArpPacketInfo | None:
+    """Extract validated ARP sender mapping plus behavioural metadata.
+
+    Metadata (opcode, gratuitous flag, Ethernet/ARP source mismatch) detection
+    motoruna gratuitous ARP ve unsolicited reply sinyalleri üretme imkânı
+    verir. Geçersiz/probe/multicast göndericiler None ile elenir; bu davranış
+    eski extract_arp ile aynıdır.
+    """
     if not hasattr(packet, "haslayer") or not packet.haslayer(ARP):
         return None
     try:
         arp = packet[ARP]
-        if int(arp.op) not in (1, 2):
-            return None
-        ip = normalize_ipv4(str(arp.psrc))
-        mac = _normalize_mac(str(arp.hwsrc))
+        op = int(arp.op)
+        raw_ip = str(arp.psrc)
+        raw_mac = str(arp.hwsrc)
+        raw_target_ip = str(arp.pdst)
     except (AttributeError, TypeError, ValueError):
         return None
+    if op not in (1, 2):
+        return None
+    ip = normalize_ipv4(raw_ip)
+    mac = _normalize_mac(raw_mac)
     if ip is None or not is_valid_arp_sender_ip(ip) or mac is None:
         return None
-    return ip, mac
+
+    target_ip = normalize_ipv4(raw_target_ip)
+    is_gratuitous = target_ip is not None and target_ip == ip
+
+    ether_src_mismatch = False
+    ether_layer = getattr(packet, "src", None) if not hasattr(packet, "getlayer") else None
+    if ether_layer is None and hasattr(packet, "getlayer"):
+        try:
+            ether = packet.getlayer(Ether)
+            ether_layer = getattr(ether, "src", None) if ether is not None else None
+        except Exception:  # noqa: BLE001 - parse defensive
+            ether_layer = None
+    ether_src = _normalize_mac(str(ether_layer)) if isinstance(ether_layer, str) else None
+    if ether_src and ether_src != mac:
+        ether_src_mismatch = True
+
+    return ArpPacketInfo(
+        sender_ip=ip,
+        sender_mac=mac,
+        op=op,
+        is_gratuitous=is_gratuitous,
+        target_ip=target_ip,
+        ether_src_mismatch=ether_src_mismatch,
+    )
+
+
+def extract_arp(packet: object) -> tuple[str, str] | None:
+    """Extract valid ARP sender mappings, excluding probes and invalid L2 sources."""
+    info = extract_arp_details(packet)
+    if info is None:
+        return None
+    return info.sender_ip, info.sender_mac
