@@ -1,84 +1,211 @@
-# VesperGuard
+<div align="center">
 
-VesperGuard is an endpoint-oriented defensive tool for detecting **indicators** of ARP spoofing/poisoning on the local network. It combines passive ARP observation, optional safe validation probes, an adaptive latency sensor, an explainable risk-scoring engine, and synthetic scenario/benchmark tooling.
+# 🛡️ VesperGuard
 
-> **Terminology discipline:** VesperGuard does not claim "spoofing detected". Output must be read as *an ARP anomaly / spoofing indicators requiring review*. An ARP observation alone does not prove that traffic was actually captured.
+**Endpoint security tool for detecting indicators of ARP spoofing on local networks**
 
-## What it detects vs. what it cannot prove
+`passive ARP observation` · `explainable risk scoring` · `15 detection signals` · `synthetic scenario framework` · `zero attack mechanics`
 
-**Detected indicators:** IP→MAC mapping changes; gateway MAC change and contradiction with an operator-provided trusted reference; duplicate IP claims (same IP announced by multiple MACs); one MAC claiming many IPs; rapid MAC flapping; gratuitous ARP; replies without a matching request; ARP rate/burst anomalies; latency anomalies and temporally correlated ARP+latency events.
+[![CI](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![Scapy](https://img.shields.io/badge/scapy-%E2%89%A52.6-blueviolet)
+![Tests](https://img.shields.io/badge/tests-105%20passing-brightgreen)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+![Defense only](https://img.shields.io/badge/defense--only-%E2%9C%94-success)
 
-**Cannot prove:** that the change was attacker-caused, that traffic was intercepted, or that anything happened before monitoring started (unless a trusted reference was provided).
+</div>
 
-**False-positive sources (benign causes):** DHCP/interface changes, VM/container network changes, router reboot/failover, load balancers/proxies. Therefore a lone MAC change is LOW/MEDIUM; CRITICAL is reserved for trusted-reference contradictions or multi-signal build-up. **False-negative sources:** poisoning before monitoring start (without a trusted anchor), unicast replies invisible across switches, attacks that never change the gateway MAC.
+> [!IMPORTANT]
+> **Terminology discipline:** VesperGuard does not claim "spoofing detected". Output must be read as *an ARP anomaly / spoofing indicator requiring review*. An ARP observation alone does not prove that traffic was captured. VesperGuard is not an attack tool: it never sends spoofed ARP, never performs MITM, never collects payloads.
 
-## Risk model
+---
 
-Each ARP event carries an explainable result:
+## 🚀 Quick start
+
+```bash
+git clone https://github.com/M0rphy2020/Anti-Spoofing.git
+cd Anti-Spoofing
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt && pip install -e ".[dev]"
+
+# Try the engine without touching the network:
+python -m vesperguard demo          # offline synthetic demo with risk scores
+python -m vesperguard lab           # 14 scenarios through the real pipeline
+python -m vesperguard benchmark     # synthetic TP/TN/FP/FN + threshold sweep
+
+# Monitor a real network (requires packet-capture privileges):
+python -m vesperguard info          # environment check
+sudo python -m vesperguard monitor --expected-gateway-mac 02:11:22:33:44:55
+```
+
+> [!TIP]
+> Verify `--expected-gateway-mac` from an **independent source** (router UI, device label, network admin). A value copied from the potentially poisoned ARP cache is not a trust anchor.
+
+## 📊 How it works
+
+```mermaid
+flowchart TB
+    ARP["🛰️ ARP Sensor<br/>IP→MAC observation<br/>opcode · gratuitous · Ether≠ARP"]
+    LAT["⏱️ Latency Sensor<br/>median + MAD threshold<br/>trend tracking"]
+    SIG["🧮 Signal Build-up<br/>15 signals · bounded state<br/>stable in long runs"]
+    SCORE["⚖️ Risk Scoring<br/>risk 0-100 · confidence 0-1<br/>explainable signal list"]
+    SEV["🚦 Severity<br/>INFO → CRITICAL"]
+    CORR["🔗 Correlation<br/>30s window · scope-aware<br/>correlated_sensors +15"]
+    DB[("💾 SQLite<br/>WAL · migration · bounded")]
+    TERM["🖥️ Live Panel / JSON"]
+    EXP["📄 JSONL Export"]
+
+    ARP --> SIG
+    LAT --> CORR
+    SIG --> SCORE
+    SCORE --> SEV
+    SCORE --> CORR
+    CORR --> DB
+    CORR --> TERM
+    DB --> EXP
+```
+
+| ✅ Detects (indicators) | ❌ Cannot prove |
+|---|---|
+| IP→MAC mapping changes | That a change was attacker-caused |
+| Gateway MAC change + contradiction with operator's trusted reference | That traffic was actually intercepted |
+| Duplicate IP claims · one MAC claiming many IPs | That content was accessed |
+| Rapid MAC flapping · gratuitous ARP · unsolicited replies | |
+| ARP rate/burst anomalies · latency anomalies + ARP/latency correlation | |
+
+## ⚖️ Explainable risk model
+
+Events are scored as a **weighted sum of named signals** — not a binary claim:
 
 ```json
 {
+  "severity": "high",
   "risk_score": 87,
   "confidence": 0.9,
-  "severity": "high",
-  "signals": ["trusted_gateway_mismatch", "gateway_mac_change", "unsolicited_arp_reply"],
-  "sufficient_baseline": true
+  "sufficient_baseline": true,
+  "signals": [
+    {"name": "trusted_gateway_mismatch", "weight": 45},
+    {"name": "gateway_mac_change",       "weight": 35},
+    {"name": "unsolicited_arp_reply",    "weight": 20}
+  ]
 }
 ```
 
-Severity bands: `<20 INFO`, `<40 LOW`, `<60 MEDIUM`, `<80 HIGH`, `≥80 CRITICAL`. Weights live in `vesperguard/config.py`. Signal catalog (weights): trusted_gateway_mismatch +45, duplicate_ip_claim +40, trusted_mapping_mismatch +40, gateway_mac_change +35, rapid_mac_flapping +25..45, gratuitous_arp +20, unsolicited_arp_reply +20, mac_claiming_multiple_ips +25, latency_anomaly +20, arp_rate_anomaly +15, correlated_sensors +15, latency_trend +12, insufficient_baseline +10, transient_change −20 (benign revert dampener).
+| Severity | Risk | Meaning |
+|:---:|:---:|---|
+| ![INFO](https://img.shields.io/badge/INFO-0--19-informational) | 0-19 | No anomaly |
+| ![LOW](https://img.shields.io/badge/LOW-20--39-success) | 20-39 | Plausibly benign change |
+| ![MEDIUM](https://img.shields.io/badge/MEDIUM-40--59-warning) | 40-59 | Needs review; unverified gateway changes live here |
+| ![HIGH](https://img.shields.io/badge/HIGH-60--79-important) | 60-79 | Trust contradiction or multi-signal build-up |
+| ![CRITICAL](https://img.shields.io/badge/CRITICAL-80--100-critical) | 80-100 | Trusted-reference contradiction / strong multi-signal correlation |
 
-## Trust model
+> [!NOTE]
+> Confidence depends on **baseline sufficiency**: without a trusted reference it is reduced and the event carries `insufficient_baseline`. The first-seen MAC is never treated as verified truth.
 
-- **trusted mapping** — only the operator-supplied `--expected-gateway-mac`, verified from an independent source (router UI, device label, network admin). A value copied from the potentially poisoned ARP cache is not a trust anchor.
-- **learned baseline** — the first observed MAC. **The first-seen MAC is NOT treated as verified truth**: gateway assessments without a trusted anchor carry an `insufficient_baseline` signal and reduced confidence.
-- **observed mapping** — the live IP→MAC table used to catch changes.
+<details>
+<summary><b>📋 Signal catalog & trust model</b></summary>
 
-Without a trusted reference, in-flight gateway changes are still detected, but risk is capped around MEDIUM with explicitly lower confidence, and pre-start poisoning cannot be seen.
+Signals (weights): `trusted_gateway_mismatch` +45 · `duplicate_ip_claim` +40 · `trusted_mapping_mismatch` +40 · `gateway_mac_change` +35 · `rapid_mac_flapping` +25..45 · `mac_claiming_multiple_ips` +25 · `gratuitous_arp` +20 · `unsolicited_arp_reply` +20 · `latency_anomaly` +20 · `correlated_sensors` +15 · `arp_rate_anomaly` +15 · `latency_trend` +12 · `insufficient_baseline` +10 · `transient_change` **−20** (benign revert dampener).
 
-## Sensors
+Trust layers: **trusted mapping** (operator-supplied `--expected-gateway-mac`, highest confidence) · **learned baseline** (first observed MAC, `insufficient_baseline` + reduced confidence) · **observed mapping** (live IP→MAC table). All weights/thresholds live in [`vesperguard/config.py`](vesperguard/config.py).
 
-- **ARP sensor:** passive sniffing (`filter="arp"`, `store=False`); validates sender IPv4/unicast MAC, extracts opcode, gratuitous-ARP flag and Ethernet/ARP source mismatch; all tracking state is bounded (long-run memory safe).
-- **Latency sensor:** median + MAD adaptive threshold (`baseline + max(3×MAD, 75% of baseline, 15 ms)`); single spikes never poison the baseline; consecutive anomalies add a `latency_trend` signal. Uses ICMP echo (plus local neighbor resolution) — the only active step, and it does not alter network state.
-- **Correlation:** scope-aware 30 s window (same IP, or a routed target affected by the gateway); independent sensor agreement adds `correlated_sensors` (+15); per-scope cooldown prevents alert storms.
+**Benign causes (false positives):** DHCP/interface changes, VM/container network changes, router reboot/failover, load balancers/proxies — hence a lone MAC change is LOW/MEDIUM. **False negatives:** poisoning before monitoring start (without a trusted anchor), unicast replies invisible across switches, attacks that never change the gateway MAC.
 
-## Commands
+</details>
+
+## 📖 Commands
+
+| Command | Purpose | Privilege |
+|---|---|:---:|
+| `vesperguard info [--json]` | Interface/gateway discovery; observed MAC labeled "not independently verified" | 🟢 |
+| `vesperguard demo` | Offline synthetic demo with risk scores | 🟢 |
+| `vesperguard lab [--json]` | 14 scenarios through the real pipeline | 🟢 |
+| `vesperguard benchmark [--thresholds]` | Synthetic TP/TN/FP/FN + threshold sweep | 🟢 |
+| `vesperguard export --database … --output …` | Time-ordered streaming JSONL | 🟢 |
+| `vesperguard monitor [options]` | Live ARP + latency monitoring | 🔴 root/admin |
+| `vesperguard lab-server / lab-client` | Safe two-computer Lab Mode | 🟢 |
+
+<details>
+<summary><b>⚙️ monitor options</b></summary>
 
 ```bash
-python -m vesperguard info [--interface X] [--json]     # environment; observed gateway MAC labeled "not independently verified"
-python -m vesperguard demo                              # offline synthetic demo with risk scores
-python -m vesperguard lab [--json] [--output FILE]      # 14-scenario local suite through the real pipeline
-python -m vesperguard monitor [options]                 # live monitoring (requires capture privileges)
-python -m vesperguard export --database DB --output OUT # streaming JSONL export
-python -m vesperguard benchmark [--thresholds 40,50,60,70,80] [--json]
+sudo python -m vesperguard monitor \
+  --interface eth0 --database data/vesperguard.db \
+  --latency-target 1.1.1.1 --latency-interval 5 --correlation-window 30 \
+  --expected-gateway-mac 02:11:22:33:44:55 --risk-threshold 40 \
+  --max-events 100000 --no-latency --diagnostic --verbose --quiet --json
 ```
 
-Monitor options: `--interface`, `--database`, `--latency-interval`, `--latency-target`, `--expected-gateway-mac`, `--correlation-window`, `--no-latency`, `--diagnostic`, `--json`, `--quiet`, `--verbose`, `--risk-threshold` (console alerting only; all events still stored), `--max-events` (bounded storage). Exit codes: 0 success, 1 controlled runtime failure, 2 usage/permission, 130 interrupted.
+- `--risk-threshold N` — minimum risk for console alerting; **all events are still stored**
+- `--json` — one JSON object per event (SIEM-friendly, panel off)
+- `--quiet` / `--verbose` / `--max-events` — noise control & bounded storage
 
-### Windows packet-capture requirement
+Exit codes: `0` success · `1` controlled runtime failure · `2` usage/permission · `130` interrupted.
 
-Scapy requires [Npcap](https://npcap.com/#download) on Windows to capture ARP frames. Scapy's installation guide recommends leaving the WinPcap compatibility-mode option disabled during Npcap installation. After installing, open a fresh terminal and run the monitor as Administrator. Layer-3 ICMP latency may fall back to a native raw socket, but that does not replace Layer-2 ARP monitoring.
+On Windows, ARP capture requires [Npcap](https://npcap.com/#download) (leave WinPcap compatibility mode disabled during install; run the terminal as Administrator afterwards). Layer-3 ICMP latency falls back to a native raw socket, but that does not replace Layer-2 ARP monitoring.
 
-## Scenarios (Lab Mode)
+</details>
 
-`vesperguard/scenarios.py` runs 14 deterministic synthetic timelines through the real detection pipeline — no packets are generated, no network configuration is changed, no payloads are collected:
+## 🧪 Scenarios (Lab Mode)
 
-NORMAL_NETWORK, GATEWAY_MAC_CHANGE, NON_GATEWAY_MAC_CHANGE, RAPID_MAC_FLAPPING, GRATUITOUS_ARP_ANOMALY, ARP_BURST, DUPLICATE_IP, LATENCY_SPIKE, ARP_PLUS_LATENCY_CORRELATION, BENIGN_NETWORK_RECONFIGURATION, ROUTER_RESTART, NOISY_WIFI, INSUFFICIENT_BASELINE, MULTIPLE_SIMULTANEOUS_ANOMALIES — each with an expected severity band, required signals and confidence range.
+`vesperguard/scenarios.py` runs **14 deterministic synthetic timelines** through the real detection pipeline — no packets are generated, no network configuration is changed, no payloads are collected. Each scenario defines an expected severity band, required signals and a confidence range, so the framework proves the engine actually works.
 
-The two-computer Lab Mode (`lab-server` / `lab-client`) runs the same suite over TCP with payload-size (8 KiB), socket-timeout and client-cap (8) protections.
+<details>
+<summary><b>📋 Scenario matrix & expectations</b></summary>
 
-## Benchmark interpretation
+| Scenario | Label | Expectation |
+|---|:---:|---|
+| `NORMAL_NETWORK` | 🟢 negative | no events, INFO |
+| `GATEWAY_MAC_CHANGE` | 🔴 positive | MEDIUM · `gateway_mac_change` + `insufficient_baseline` · confidence ≈0.44 |
+| `NON_GATEWAY_MAC_CHANGE` | 🟢 negative | LOW · `mac_change` only |
+| `RAPID_MAC_FLAPPING` | 🔴 positive | HIGH · `rapid_mac_flapping` |
+| `GRATUITOUS_ARP_ANOMALY` | 🔴 positive | HIGH..CRITICAL · `gratuitous_arp` |
+| `ARP_BURST` | 🔴 positive | HIGH..CRITICAL · `arp_rate_anomaly` |
+| `DUPLICATE_IP` | 🔴 positive | HIGH..CRITICAL · `duplicate_ip_claim` |
+| `LATENCY_SPIKE` | 🟢 negative | no ARP indicator (separate sensor channel) |
+| `ARP_PLUS_LATENCY_CORRELATION` | 🔴 positive | CRITICAL · `correlated_sensors` |
+| `BENIGN_NETWORK_RECONFIGURATION` | 🟢 negative | no events |
+| `ROUTER_RESTART` | 🟢 negative | no events (returns with same MAC) |
+| `NOISY_WIFI` | 🟢 negative | adaptive threshold avoids false alarms |
+| `INSUFFICIENT_BASELINE` | 🟢 negative | MEDIUM but low confidence (no trusted reference) |
+| `MULTIPLE_SIMULTANEOUS_ANOMALIES` | 🔴 positive | CRITICAL · ≥6 signals · confidence ≥0.85 |
 
-`vesperguard benchmark` computes TP/TN/FP/FN, precision, recall, F1, FPR and FNR across thresholds — **on a fully synthetic, deterministic dataset (14 scenarios; 7 positive / 7 negative)**. The numbers do NOT represent real-world accuracy. They show how the threshold trades recall against false positives: e.g. threshold 40 → recall 1.0 but FPR 0.143 (an unverified gateway change counted as FP); thresholds 50-60 → FPR 0 but the trusted-reference-free gateway change becomes an FN. This is the quantitative rationale for providing `--expected-gateway-mac`. Real-world performance must be measured on labeled data from your own environment.
+</details>
 
-## Storage
+The two-computer Lab Mode (`lab-server` / `lab-client`) runs the same suite over TCP with payload-size (8 KiB), socket-timeout and client-cap (8) protections — PC-2 never generates ARP poisoning or MITM traffic.
 
-SQLite in WAL mode with `busy_timeout`; schema versioned via `PRAGMA user_version` with automatic migration from the legacy v1 schema; bounded storage (default 100k rows per table, oldest evicted); short-cooldown content deduplication; risk metadata (risk_score, confidence, signals JSON) persisted; memory-bounded JSONL export.
+## 📈 Benchmark (synthetic)
 
-## Safety & security
+```text
+thresh |  TP  TN  FP  FN |   prec recall     F1    FPR    FNR
+---------------------------------------------------------------
+    40 |   7   6   1   0 |  0.875  1.000  0.933  0.143  0.000
+    50 |   6   7   0   1 |  1.000  0.857  0.923  0.000  0.143
+    60 |   6   7   0   1 |  1.000  0.857  0.923  0.000  0.143
+    70 |   5   7   0   2 |  1.000  0.714  0.833  0.000  0.286
+    80 |   5   7   0   2 |  1.000  0.714  0.833  0.000  0.286
+```
 
-VesperGuard is defensive software: it does not generate spoofed ARP traffic, perform MITM, capture payloads, or recover credentials. Parsing is defensive (validated MAC/IPv4, no tracebacks on malformed packets); messages are built only from normalized values; SQLite uses parameterized queries; the only subprocess is a read-only `arp -a` executed via argv (no shell); privileges are requested only for packet capture.
+> [!WARNING]
+> **These numbers do NOT represent real-world accuracy.** The dataset is fully synthetic and deterministic (14 scenarios; 7 positive / 7 negative). The table only demonstrates **threshold behaviour**: threshold 40 catches every positive but counts an unverified gateway change as a false positive; thresholds 50-60 eliminate FPs but the trusted-reference-free gateway change becomes an FN. That is the quantitative rationale for `--expected-gateway-mac`. Measure real-world performance on labeled data from your own environment.
 
-## Team
+## 💾 Storage & error handling
 
-Free2Wins — Yusuf Selim Kök, Abdullah Enes Gülerli, Yağız Efe İplikçioğlu.
+- **SQLite (WAL)**: `busy_timeout`, schema versioned via `PRAGMA user_version` with automatic v1→v2 migration, bounded storage per table (oldest evicted), short-cooldown content deduplication, persisted risk metadata, memory-bounded streaming JSONL export.
+- **Error handling**: no tracebacks — missing interface, unresolvable gateway, missing privileges, Scapy/corrupt-DB errors, invalid CLI arguments, network drops, latency probe failures (the sensor keeps running) → controlled message + exit code. On Windows, a missing Npcap gets an actionable step-by-step hint.
+
+## 🧰 Testing
+
+```bash
+pytest                                  # 105 tests — network-independent, deterministic, fast
+python -m compileall vesperguard tests  # syntax check
+python -m vesperguard lab               # 14-scenario local suite
+python -m vesperguard benchmark         # synthetic benchmark
+```
+
+Network-dependent operations (gateway discovery, packet capture) are mocked and kept separate from unit tests. Coverage: all signals, scoring thresholds, correlation window/cooldown/bounds, DB migration/bounds/dedupe/WAL, scenario expectations, benchmark metrics, CLI argument handling.
+
+## 📄 License & Team
+
+MIT License · Free2Wins — Yusuf Selim Kök, Abdullah Enes Gülerli, Yağız Efe İplikçioğlu
