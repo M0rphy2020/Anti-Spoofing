@@ -14,12 +14,6 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 ![Defense only](https://img.shields.io/badge/defense--only-%E2%9C%94-success)
 
-</div>
-
-> [!IMPORTANT]
-> **Dil disiplini:** VesperGuard "spoofing tespit edildi" diye kesin iddiada bulunmaz. Çıktı, **inceleme gerektiren ARP anomalisi / spoofing göstergesi** olarak yorumlanmalıdır. ARP gözlemi tek başına trafiğin yakalandığının kanıtı değildir. Ayrıca VesperGuard saldırı aracı değildir: sahte ARP üretmez, MITM yapmaz, payload toplamaz.
-
----
 
 ## 🚀 Hızlı Başlangıç
 
