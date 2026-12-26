@@ -4,7 +4,7 @@
 
 **Yerel ağda ARP sahteciliği (spoofing) göstergelerini tespit eden uç nokta güvenlik aracı**
 
-`pasif ARP gözlemi` · `açıklanabilir risk skoru` · `15 tespit sinyali` · `sentetik senaryo framework` · `sıfır saldırı mekanizması`
+`pasif ARP gözlemi` · `açıklanabilir risk skoru` · `16 tespit sinyali` · `sentetik senaryo framework` · `sıfır saldırı mekanizması`
 
 [![CI](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
@@ -48,7 +48,7 @@ sudo python -m vesperguard monitor --expected-gateway-mac 02:11:22:33:44:55
 flowchart TB
     ARP["🛰️ ARP Sensörü<br/>IP→MAC gözlemi<br/>opcode · gratuitous · Ether≠ARP"]
     LAT["⏱️ Gecikme Sensörü<br/>medyan + MAD eşiği<br/>trend takibi"]
-    SIG["🧮 Sinyal Birikimi<br/>15 sinyal · sınırlı durum<br/>uzun süreli çalışmada stabil"]
+    SIG["🧮 Sinyal Birikimi<br/>16 sinyal · sınırlı durum<br/>uzun süreli çalışmada stabil"]
     SCORE["⚖️ Risk Skorlama<br/>risk 0-100 · güven 0-1<br/>açıklanabilir sinyal listesi"]
     SEV["🚦 Önem Seviyesi<br/>INFO → CRITICAL"]
     CORR["🔗 Korelasyon<br/>30sn pencere · kapsam farkındalıklı<br/>correlated_sensors +15"]
@@ -70,7 +70,7 @@ Demo'nun gerçek çıktısı — tek başına değişim ORTA, bağımsız sensö
 
 ```text
 [GECİKME] 25.0 ms -> medium (tek başına kritik değil)
-[ARP] gateway MAC değişimi -> medium (risk=45, güven=0.44)
+[ARP] gateway MAC değişimi -> medium (risk=45, güven=0.43)
   sinyaller: gateway_mac_change, insufficient_baseline
   not: güvenilir referans verilmediği için düşük güven raporlanır;
   KRİTİK için ek sinyal/korelasyon gerekir.
@@ -88,6 +88,7 @@ Demo'nun gerçek çıktısı — tek başına değişim ORTA, bağımsız sensö
 | Hızlı MAC flapping · gratuitous ARP · isteği olmayan yanıt | |
 | ARP hacim/paket patlaması (rate/burst) | |
 | Gecikme anomalisi + ARP/gecikme zaman korelasyonu | |
+| Ethernet kaynak MAC'i ile ARP kaynak MAC'i uyuşmazlığı | Bu tutarsızlığın saldırı kaynaklı olduğunu |
 
 <details>
 <summary><b>⚠️ Yanlış pozitif / yanlış negatif kaynakları</b></summary>
@@ -95,6 +96,8 @@ Demo'nun gerçek çıktısı — tek başına değişim ORTA, bağımsız sensö
 **Yanlış pozitif (meşru sebepler):** DHCP/interface değişimi, VM/container ağ değişimi, router reboot/failover, load balancer/proxy, cihaz değişimi. Bu yüzden tek seferlik MAC değişimi **DÜŞÜK/ORTA** seviyededir; KRİTİK yalnızca güven-çelişkisi veya çoklu sinyal birikiminde verilir. Eski MAC hızla geri dönerse `transient_change` (−20) zayıflatıcısı devreye girer.
 
 **Yanlış negatif:** izleme başlamadan önce yapılmış poisoning (güvenilir referans verilmedikçe tespit edilemez), unicast ARP yanıtlarının switch üzerinden görünmemesi, ağ geçidi MAC'ini hiç değiştirmeyen saldırı varyantları.
+
+Warm-up süresi ilk geçerli ARP gözleminden itibaren hesaplanır. `transient_change` zayıflatıcısı, önceki aynı-MAC gözlemi yapılandırılmış 45 saniyelik geri dönüş penceresindeyse uygulanır. Ethernet/ARP kaynak MAC uyuşmazlığı ayrı bir +25 sinyaldir; aynı uyuşmazlık devam ederken tekrar eden paketler yeni olay üretmez.
 
 </details>
 
@@ -104,8 +107,8 @@ Her olay; sayı, renk veya rastgele eşikle değil, **adlandırılmış sinyalle
 
 ```json
 {
-  "severity": "high",
-  "risk_score": 87,
+  "severity": "critical",
+  "risk_score": 100,
   "confidence": 0.9,
   "sufficient_baseline": true,
   "signals": [
@@ -125,7 +128,7 @@ Her olay; sayı, renk veya rastgele eşikle değil, **adlandırılmış sinyalle
 | ![CRITICAL](https://img.shields.io/badge/CRITICAL-80--100-critical) | 80-100 | Güvenilir referans çelişkisi / güçlü çoklu-sinyal korelasyonu |
 
 > [!NOTE]
-> `confidence` 0.0-1.0 arasıdır ve **temel bilgi yeterliliğine bağlıdır**: güvenilir referans yoksa güven çarpanla düşürülür ve olaya `insufficient_baseline` sinyali eklenir. "İlk görülen MAC kesin doğrudur" varsayımı yoktur.
+> `confidence` 0.0-1.0 arası **sezgisel bir kanıt yeterliliği göstergesidir; saldırı olasılığı değildir**. Pozitif sinyallerin `Signal.confidence` değerleri bu hesaba katkı verir. Güvenilir referans bulunmadığında `learned_gateway` ve `insufficient_baseline` çarpanları uygulanır. Güvenilir mapping'e dayanan değerlendirmelerde bu öğrenilmiş-baseline cezaları uygulanmaz. "İlk görülen MAC kesin doğrudur" varsayımı yoktur.
 
 <details>
 <summary><b>📋 Sinyal kataloğu (ağırlıklar)</b></summary>
@@ -138,6 +141,8 @@ Her olay; sayı, renk veya rastgele eşikle değil, **adlandırılmış sinyalle
 | `gateway_mac_change` | +35 | Ağ geçidi MAC'i değişti |
 | `rapid_mac_flapping` | +25..45 | Aynı IP kısa sürede çok fazla MAC arasında dönüyor |
 | `mac_claiming_multiple_ips` | +25 | Bir MAC olağandışı sayıda IP alıyor |
+| `ether_arp_source_mismatch` | +25 | Ethernet kaynak MAC'i, ARP içindeki kaynak MAC ile uyuşmuyor |
+| `mac_change` | +20 | Genel IP-MAC değişimi |
 | `gratuitous_arp` | +20 | Değişim gratuitous ARP duyurusuyla geldi |
 | `unsolicited_arp_reply` | +20 | İsteği olmayan ARP yanıtı (warmup sonrası) |
 | `latency_anomaly` | +20 | Korelasyona giren gecikme anomalisi |
