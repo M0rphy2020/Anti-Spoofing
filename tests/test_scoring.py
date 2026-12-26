@@ -61,7 +61,7 @@ def test_confidence_uses_per_signal_evidence_strength():
 def test_confidence_is_reduced_without_trusted_anchor():
     signals = (signal("gateway_mac_change", 35, 0.9), signal("insufficient_baseline", 10, 1.0))
     with_anchor = compute_confidence(
-        signals, trusted_anchor=True, learned_gateway=False, insufficient_baseline=False
+        signals, trusted_anchor=True, learned_gateway=True, insufficient_baseline=True
     )
     learned_only = compute_confidence(
         signals, trusted_anchor=False, learned_gateway=True, insufficient_baseline=True
