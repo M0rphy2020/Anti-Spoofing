@@ -4,7 +4,7 @@
 
 **Endpoint security tool for detecting indicators of ARP spoofing on local networks**
 
-`passive ARP observation` · `explainable risk scoring` · `15 detection signals` · `synthetic scenario framework` · `zero attack mechanics`
+`passive ARP observation` · `explainable risk scoring` · `16 detection signals` · `synthetic scenario framework` · `zero attack mechanics`
 
 [![CI](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
@@ -48,7 +48,7 @@ sudo python -m vesperguard monitor --expected-gateway-mac 02:11:22:33:44:55
 flowchart TB
     ARP["🛰️ ARP Sensor<br/>IP→MAC observation<br/>opcode · gratuitous · Ether≠ARP"]
     LAT["⏱️ Latency Sensor<br/>median + MAD threshold<br/>trend tracking"]
-    SIG["🧮 Signal Build-up<br/>15 signals · bounded state<br/>stable in long runs"]
+    SIG["🧮 Signal Build-up<br/>16 signals · bounded state<br/>stable in long runs"]
     SCORE["⚖️ Risk Scoring<br/>risk 0-100 · confidence 0-1<br/>explainable signal list"]
     SEV["🚦 Severity<br/>INFO → CRITICAL"]
     CORR["🔗 Correlation<br/>30s window · scope-aware<br/>correlated_sensors +15"]
@@ -73,6 +73,7 @@ flowchart TB
 | Duplicate IP claims · one MAC claiming many IPs | That content was accessed |
 | Rapid MAC flapping · gratuitous ARP · unsolicited replies | |
 | ARP rate/burst anomalies · latency anomalies + ARP/latency correlation | |
+| Ethernet source MAC and ARP sender MAC mismatch | That this inconsistency was attacker-caused |
 
 ## ⚖️ Explainable risk model
 
@@ -80,8 +81,8 @@ Events are scored as a **weighted sum of named signals** — not a binary claim:
 
 ```json
 {
-  "severity": "high",
-  "risk_score": 87,
+  "severity": "critical",
+  "risk_score": 100,
   "confidence": 0.9,
   "sufficient_baseline": true,
   "signals": [
@@ -101,16 +102,18 @@ Events are scored as a **weighted sum of named signals** — not a binary claim:
 | ![CRITICAL](https://img.shields.io/badge/CRITICAL-80--100-critical) | 80-100 | Trusted-reference contradiction / strong multi-signal correlation |
 
 > [!NOTE]
-> Confidence depends on **baseline sufficiency**: without a trusted reference it is reduced and the event carries `insufficient_baseline`. The first-seen MAC is never treated as verified truth.
+> `confidence` (0.0–1.0) is a **heuristic evidence-sufficiency indicator, not an attack probability**. Per-signal `Signal.confidence` values contribute to the calculation. Without a trusted reference, learned-gateway and insufficient-baseline factors reduce it; trusted-mapping assessments do not receive those learned-baseline penalties. The first-seen MAC is never treated as verified truth.
 
 <details>
 <summary><b>📋 Signal catalog & trust model</b></summary>
 
-Signals (weights): `trusted_gateway_mismatch` +45 · `duplicate_ip_claim` +40 · `trusted_mapping_mismatch` +40 · `gateway_mac_change` +35 · `rapid_mac_flapping` +25..45 · `mac_claiming_multiple_ips` +25 · `gratuitous_arp` +20 · `unsolicited_arp_reply` +20 · `latency_anomaly` +20 · `correlated_sensors` +15 · `arp_rate_anomaly` +15 · `latency_trend` +12 · `insufficient_baseline` +10 · `transient_change` **−20** (benign revert dampener).
+Signals (weights): `trusted_gateway_mismatch` +45 · `duplicate_ip_claim` +40 · `trusted_mapping_mismatch` +40 · `gateway_mac_change` +35 · `rapid_mac_flapping` +25..45 · `mac_claiming_multiple_ips` +25 · `ether_arp_source_mismatch` +25 · `mac_change` +20 · `gratuitous_arp` +20 · `unsolicited_arp_reply` +20 · `latency_anomaly` +20 · `correlated_sensors` +15 · `arp_rate_anomaly` +15 · `latency_trend` +12 · `insufficient_baseline` +10 · `transient_change` **−20** (benign revert dampener).
 
 Trust layers: **trusted mapping** (operator-supplied `--expected-gateway-mac`, highest confidence) · **learned baseline** (first observed MAC, `insufficient_baseline` + reduced confidence) · **observed mapping** (live IP→MAC table). All weights/thresholds live in [`vesperguard/config.py`](vesperguard/config.py).
 
 **Benign causes (false positives):** DHCP/interface changes, VM/container network changes, router reboot/failover, load balancers/proxies — hence a lone MAC change is LOW/MEDIUM. **False negatives:** poisoning before monitoring start (without a trusted anchor), unicast replies invisible across switches, attacks that never change the gateway MAC.
+
+The unsolicited-reply warm-up clock starts at the first valid ARP observation. The `transient_change` dampener applies only when the previous observation of the same MAC falls within the configured 45-second revert window. An Ethernet/ARP source-MAC mismatch is an additional +25 indicator; repeated packets from the same unresolved mismatch do not emit duplicate transition events.
 
 </details>
 
@@ -157,7 +160,7 @@ On Windows, ARP capture requires [Npcap](https://npcap.com/#download) (leave Win
 | Scenario | Label | Expectation |
 |---|:---:|---|
 | `NORMAL_NETWORK` | 🟢 negative | no events, INFO |
-| `GATEWAY_MAC_CHANGE` | 🔴 positive | MEDIUM · `gateway_mac_change` + `insufficient_baseline` · confidence ≈0.44 |
+| `GATEWAY_MAC_CHANGE` | 🔴 positive | MEDIUM · `gateway_mac_change` + `insufficient_baseline` · confidence ≈0.43 |
 | `NON_GATEWAY_MAC_CHANGE` | 🟢 negative | LOW · `mac_change` only |
 | `RAPID_MAC_FLAPPING` | 🔴 positive | HIGH · `rapid_mac_flapping` |
 | `GRATUITOUS_ARP_ANOMALY` | 🔴 positive | HIGH..CRITICAL · `gratuitous_arp` |
