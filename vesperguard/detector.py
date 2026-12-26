@@ -71,6 +71,8 @@ class ArpDetector:
     _global_obs_times: deque = field(default_factory=deque, init=False, repr=False)
     _recent_requests: deque = field(default_factory=deque, init=False, repr=False)
     _last_seen_at: datetime | None = field(default=None, init=False, repr=False)
+    _started_at: datetime | None = field(default=None, init=False, repr=False)
+    _active_ether_mismatches: dict[str, str] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.gateway_ip:
@@ -129,6 +131,20 @@ class ArpDetector:
         self._update_trackers(ip, mac, observation, now)
         rate_signal = self._rate_signal(ip, now)
         rate_signals = [rate_signal] if rate_signal else []
+        ether_mismatch_new = False
+        if observation.ether_src_mismatch:
+            ether_mismatch_new = self._active_ether_mismatches.get(ip) != mac
+            self._active_ether_mismatches[ip] = mac
+            rate_signals.append(
+                sc.signal(
+                    sc.SIGNAL_ETHER_ARP_SOURCE_MISMATCH,
+                    config.WEIGHT_ETHER_ARP_SOURCE_MISMATCH,
+                    0.8,
+                    "Ethernet kaynak MAC adresi ile ARP kaynak MAC adresi uyuşmuyor.",
+                )
+            )
+        else:
+            self._active_ether_mismatches.pop(ip, None)
 
         def finish(
             signals: list[Signal],
@@ -141,9 +157,15 @@ class ArpDetector:
             insufficient = any(s.name == sc.SIGNAL_INSUFFICIENT_BASELINE for s in signals)
             assessment = sc.build_assessment(
                 signals,
+                trusted_anchor=trusted is not None,
                 learned_gateway=learned_gateway,
                 insufficient_baseline=insufficient,
             )
+            if event_type is None and ether_mismatch_new:
+                event_type = "ether_arp_source_mismatch"
+                message = (
+                    "Ethernet kaynak MAC adresi ile ARP kaynak MAC adresi uyuşmuyor."
+                )
             event = None
             if event_type is not None and message is not None:
                 event = ArpEvent(
@@ -269,12 +291,15 @@ class ArpDetector:
     # İç yardımcılar
     # ------------------------------------------------------------------
     def _remember_clock(self, now: datetime) -> None:
+        if self._started_at is None:
+            self._started_at = now
         if self._last_seen_at is None or now > self._last_seen_at:
             self._last_seen_at = now
 
     def _warmup_elapsed(self, now: datetime) -> bool:
-        reference = self._last_seen_at or now
-        return (now - reference).total_seconds() >= self.signal_warmup_seconds
+        if self._started_at is None:
+            return False
+        return (now - self._started_at).total_seconds() >= self.signal_warmup_seconds
 
     def _first_observation_signals(self, insufficient: bool) -> list[Signal]:
         if not insufficient:
@@ -472,6 +497,8 @@ class ArpDetector:
             self._mac_history.pop(next(iter(self._mac_history)))
         while len(self._ip_obs_times) > self.max_tracked_ips:
             self._ip_obs_times.pop(next(iter(self._ip_obs_times)))
+        while len(self._active_ether_mismatches) > self.max_tracked_ips:
+            self._active_ether_mismatches.pop(next(iter(self._active_ether_mismatches)))
 
     # --- sinyal sorguları ----------------------------------------------
     def _distinct_macs_recent(self, ip: str, now: datetime) -> int:
@@ -519,15 +546,23 @@ class ArpDetector:
         )
 
     def _is_transient_revert(self, ip: str, mac: str, now: datetime) -> bool:
-        """MAC bu IP için şu gözlemden ÖNCE görüldüyse değişim geçici kabul edilir.
+        """Eski MAC yapılandırılmış geri dönüş penceresinde görülmüşse True döner.
 
-        Zayıflatıcı yalnızca flapping ve duplicate göstergeleri yokken
-        uygulanır (bkz. _context_signals); böylece saldırı senaryolarında
-        geçici-değişim muafiyeti devre dışı kalır.
+        Yalnızca mevcut gözlemden önceki en son aynı-MAC gözlemi kullanılır;
+        böylece eski bir MAC kaydının sınırsız süreyle zayıflatıcı oluşturması engellenir.
         """
-        first_seen = self._mac_first_seen.get(ip, {})
-        recorded = first_seen.get(mac)
-        return recorded is not None and recorded < now
+        history = self._mac_history.get(ip)
+        if not history:
+            return False
+        previous_times = [
+            timestamp
+            for timestamp, observed_mac in history
+            if observed_mac == mac and timestamp < now
+        ]
+        if not previous_times:
+            return False
+        elapsed = (now - max(previous_times)).total_seconds()
+        return 0 <= elapsed <= self.revert_window_seconds
 
     def _rate_signal(self, ip: str, now: datetime) -> Signal | None:
         cutoff = now.timestamp() - self.rate_window_seconds
