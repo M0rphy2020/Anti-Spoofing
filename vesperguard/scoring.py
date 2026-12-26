@@ -21,6 +21,7 @@ SIGNAL_TRUSTED_MAPPING_MISMATCH = "trusted_mapping_mismatch"
 SIGNAL_RAPID_FLAPPING = "rapid_mac_flapping"
 SIGNAL_DUPLICATE_IP_CLAIM = "duplicate_ip_claim"
 SIGNAL_MAC_MULTI_IP = "mac_claiming_multiple_ips"
+SIGNAL_ETHER_ARP_SOURCE_MISMATCH = "ether_arp_source_mismatch"
 SIGNAL_GRATUITOUS_ARP = "gratuitous_arp"
 SIGNAL_UNSOLICITED_REPLY = "unsolicited_arp_reply"
 SIGNAL_ARP_RATE_ANOMALY = "arp_rate_anomaly"
@@ -65,14 +66,16 @@ def compute_confidence(
       temel bilgi güveni çarpanla düşürür; bu etki açıkça raporlanır.
     """
     positive = [signal for signal in signals if signal.weight > 0]
-    confidence = config.CONFIDENCE_BASE + config.CONFIDENCE_PER_SIGNAL * len(positive)
+    evidence_strength = sum(max(0.0, min(1.0, signal.confidence)) for signal in positive)
+    confidence = config.CONFIDENCE_BASE + config.CONFIDENCE_PER_SIGNAL * evidence_strength
     confidence = min(confidence, config.CONFIDENCE_MAX)
     if any(signal.name in ("trusted_gateway_mismatch", "trusted_mapping_mismatch") for signal in signals):
         confidence = max(confidence, config.CONFIDENCE_TRUSTED_FLOOR)
-    if learned_gateway:
-        confidence *= config.CONFIDENCE_LEARNED_GATEWAY_FACTOR
-    if insufficient_baseline:
-        confidence *= config.CONFIDENCE_INSUFFICIENT_BASELINE_FACTOR
+    if not trusted_anchor:
+        if learned_gateway:
+            confidence *= config.CONFIDENCE_LEARNED_GATEWAY_FACTOR
+        if insufficient_baseline:
+            confidence *= config.CONFIDENCE_INSUFFICIENT_BASELINE_FACTOR
     return max(0.0, min(config.CONFIDENCE_MAX, confidence))
 
 
