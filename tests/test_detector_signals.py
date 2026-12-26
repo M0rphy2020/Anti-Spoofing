@@ -207,10 +207,19 @@ def test_process_returns_assessment_even_without_event():
 def test_tracking_state_is_bounded():
     detector = ArpDetector(max_tracked_ips=10, max_tracked_macs=10)
     for index in range(50):
-        detector.observe(obs(f"192.168.{index // 256}.{index % 256}", M1, index * 0.01, op=1))
+        detector.observe(
+            obs(
+                f"192.168.{index // 256}.{index % 256}",
+                M1,
+                index * 0.01,
+                op=1,
+                ether_mismatch=True,
+            )
+        )
     assert len(detector.observations) <= 10
     assert len(detector._ip_owners) <= 10
     assert len(detector._mac_ips) <= 10
+    assert len(detector._active_ether_mismatches) <= 10
 
 
 def test_mac_history_is_bounded_per_ip():
