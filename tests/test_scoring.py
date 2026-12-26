@@ -46,10 +46,22 @@ def test_confidence_grows_with_signals_and_respects_factors():
     )
 
 
+def test_confidence_uses_per_signal_evidence_strength():
+    weak = (signal("weak_signal", 20, 0.2),)
+    strong = (signal("strong_signal", 20, 0.9),)
+    weak_confidence = compute_confidence(
+        weak, trusted_anchor=False, learned_gateway=False, insufficient_baseline=False
+    )
+    strong_confidence = compute_confidence(
+        strong, trusted_anchor=False, learned_gateway=False, insufficient_baseline=False
+    )
+    assert strong_confidence > weak_confidence
+
+
 def test_confidence_is_reduced_without_trusted_anchor():
     signals = (signal("gateway_mac_change", 35, 0.9), signal("insufficient_baseline", 10, 1.0))
     with_anchor = compute_confidence(
-        signals, trusted_anchor=True, learned_gateway=False, insufficient_baseline=False
+        signals, trusted_anchor=True, learned_gateway=True, insufficient_baseline=True
     )
     learned_only = compute_confidence(
         signals, trusted_anchor=False, learned_gateway=True, insufficient_baseline=True
