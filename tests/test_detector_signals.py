@@ -15,7 +15,7 @@ M3 = "12:22:33:00:00:11"
 M4 = "12:22:33:00:00:12"
 
 
-def obs(ip, mac, offset, *, op=2, gratuitous=False, target=None):
+def obs(ip, mac, offset, *, op=2, gratuitous=False, target=None, ether_mismatch=False):
     return ArpObservation(
         ip=ip,
         mac=mac,
@@ -24,6 +24,7 @@ def obs(ip, mac, offset, *, op=2, gratuitous=False, target=None):
         op=op,
         is_gratuitous=gratuitous,
         target_ip=target or ip,
+        ether_src_mismatch=ether_mismatch,
     )
 
 
@@ -106,6 +107,51 @@ def test_unsolicited_signal_is_suppressed_during_warmup():
     event = detector.observe(obs(CLIENT, M2, 1, op=2))
     assert event is not None
     assert "unsolicited_arp_reply" not in event.signal_names
+
+
+def test_unsolicited_reply_signal_activates_after_monitor_warmup():
+    detector = ArpDetector(signal_warmup_seconds=60)
+    detector.observe(obs(CLIENT, M1, 0, op=1))
+
+    event = detector.observe(obs(CLIENT, M2, 61, op=2))
+
+    assert event is not None
+    assert "unsolicited_arp_reply" in event.signal_names
+
+
+def test_transient_revert_uses_configured_time_window():
+    within_window = ArpDetector(revert_window_seconds=45)
+    within_window.observe(obs(CLIENT, M1, 0))
+    within_window.observe(obs(CLIENT, M2, 1))
+    event = within_window.observe(obs(CLIENT, M1, 45))
+    assert event is not None
+    assert "transient_change" in event.signal_names
+
+    outside_window = ArpDetector(revert_window_seconds=45)
+    outside_window.observe(obs(CLIENT, M1, 0))
+    outside_window.observe(obs(CLIENT, M2, 1))
+    event = outside_window.observe(obs(CLIENT, M1, 46))
+    assert event is not None
+    assert "transient_change" not in event.signal_names
+
+
+def test_ether_arp_source_mismatch_emits_one_event_per_transition():
+    detector = ArpDetector()
+
+    first = detector.observe(obs(CLIENT, M1, 0, ether_mismatch=True))
+    repeated = detector.observe(obs(CLIENT, M1, 1, ether_mismatch=True))
+    clean = detector.observe(obs(CLIENT, M1, 2, ether_mismatch=False))
+    after_recovery = detector.observe(obs(CLIENT, M1, 3, ether_mismatch=True))
+
+    assert first is not None
+    assert first.event_type == "ether_arp_source_mismatch"
+    assert "ether_arp_source_mismatch" in first.signal_names
+    assert first.risk_score == 25
+    assert repeated is None
+    assert clean is None
+    assert after_recovery is not None
+    assert after_recovery.event_type == "ether_arp_source_mismatch"
+
 
 
 def test_rate_anomaly_fires_on_per_ip_burst():
