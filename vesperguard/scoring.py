@@ -60,10 +60,10 @@ def compute_confidence(
 ) -> float:
     """Sinyal setinden 0.0-1.0 arası güven üretir.
 
-    - Her pozitif sinyal güveni artırır.
+    - Pozitif sinyallerin kendi confidence değerleri kanıt gücüne katkı verir.
     - Operatör kaynaklı güven referansına aykırılık güveni tabana sabitler.
-    - Yalnızca öğrenilmiş (doğrulanmamış) gateway referansı ve yetersiz
-      temel bilgi güveni çarpanla düşürür; bu etki açıkça raporlanır.
+    - Trusted anchor yoksa öğrenilmiş gateway ve yetersiz baseline çarpanları
+      uygulanır. Sonuç kalibre edilmiş saldırı olasılığı değil, sezgisel göstergedir.
     """
     positive = [signal for signal in signals if signal.weight > 0]
     evidence_strength = sum(max(0.0, min(1.0, signal.confidence)) for signal in positive)
