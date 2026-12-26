@@ -9,7 +9,7 @@
 [![CI](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M0rphy2020/Anti-Spoofing/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Scapy](https://img.shields.io/badge/scapy-%E2%89%A52.6-blueviolet)
-![Tests](https://img.shields.io/badge/tests-105%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-111%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 ![Defense only](https://img.shields.io/badge/defense--only-%E2%9C%94-success)
@@ -278,7 +278,7 @@ eşik |  TP  TN  FP  FN |   prec recall     F1    FPR    FNR
 ## 🧰 Test & Geliştirme
 
 ```bash
-pytest                                  # 105 test — ağdan bağımsız, deterministik, hızlı
+pytest                                  # 111 test — ağdan bağımsız, deterministik, hızlı
 python -m compileall vesperguard tests  # sözdizimi kontrolü
 python -m vesperguard lab               # 14 senaryoluk yerel suite
 python -m vesperguard benchmark         # sentetik benchmark
